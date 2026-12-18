@@ -5,7 +5,7 @@ AI builds a trivia game live from your group's interests, grounded in real web-s
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Socket.IO](https://img.shields.io/badge/Socket.IO-4.7-010101?logo=socketdotio&logoColor=white)](https://socket.io/)
-[![Claude](https://img.shields.io/badge/Claude-Sonnet%204-D97757?logo=anthropic&logoColor=white)](https://www.anthropic.com/)
+[![OpenRouter](https://img.shields.io/badge/OpenRouter-any%20model-6566F1)](https://openrouter.ai/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
 
 > ▶ Play live: `<ADD RAILWAY URL>`
@@ -37,7 +37,7 @@ The host holds the authoritative game state. Players never see the correct answe
 
 This is the part worth reading the code for: `server/src/ai/pipeline.ts`.
 
-When the host starts a game, every player's interests are pooled and run through four Claude calls in sequence. Each prompt lives as a plain text file under `prompts/` and is filled in at runtime.
+When the host starts a game, every player's interests are pooled and run through four model calls (via OpenRouter) in sequence. Each prompt lives as a plain text file under `prompts/` and is filled in at runtime.
 
 ```
 player interests
@@ -46,7 +46,7 @@ player interests
 [1] topic expansion        each interest -> a handful of specific subtopics
       |
       v
-[2] fact extraction        web_search tool finds one verifiable fact per subtopic
+[2] fact extraction        web search finds one verifiable fact per subtopic
       |   (live web search)
       v
 [3] question formulation   facts -> clear multiple-choice question stems
@@ -60,10 +60,10 @@ validated questions -> the game
 
 Details that matter:
 
-- **Model:** every call uses `claude-sonnet-4-20250514` via the official Anthropic SDK (`@anthropic-ai/sdk`).
-- **Live web search:** stage 2 is the only call with a tool attached. It uses Anthropic's `web_search` tool (`web_search_20250305`, capped at 5 uses) so facts come from the current web rather than the model's memory. That keeps questions specific and checkable instead of generic.
+- **Model:** every call goes through OpenRouter's chat completions API. The default is the open-weight `deepseek/deepseek-v4.1-flash`; set `OPENROUTER_MODEL` to use any other model. Reasoning is off by default (`OPENROUTER_REASONING=low|medium|high` turns it on).
+- **Live web search:** stage 2 is the only call with search. It uses OpenRouter's `web` plugin (5 results) so facts come from the current web rather than the model's memory. That keeps questions specific and checkable instead of generic.
 - **Zod at every stage:** each call returns JSON, which is parsed and validated against a stage-specific Zod schema before the next stage runs. The distractor stage, for example, requires exactly four options per question. A malformed response fails loudly instead of corrupting the game.
-- **Cost logging:** every Claude call logs token counts and an estimated USD cost (priced at $3 / 1M input tokens, $15 / 1M output tokens), tagged with the room code and a run id. A per-run summary logs total calls, total tokens, and total cost. The full pipeline runs at temperature 0.4 with a 4096-token cap per call.
+- **Cost logging:** every call logs token counts and the real USD cost reported by OpenRouter (`usage.cost`, search fees included), tagged with the room code, run id and generation id. A per-run summary logs total calls, total tokens, and total cost. The full pipeline runs at temperature 0.4 with a 4096-token cap per call.
 
 Progress events stream back to the room over Socket.IO as each stage runs, so players see "Researching facts..." and "Generating answer options..." while they wait.
 
@@ -82,7 +82,7 @@ phones / host screen
         |
    socket handlers  ->  room manager (in-memory state + timers)
         |
-   AI pipeline  ->  Claude (4 stages, web search in stage 2)
+   AI pipeline  ->  OpenRouter (4 stages, web search in stage 2)
 ```
 
 Scoring is speed-based: a correct answer earns up to 1000 points scaled down by how much of the timer elapsed before you answered. Wrong or missed answers earn zero. A question reveals as soon as every player has answered, or when the timer expires.
@@ -95,13 +95,13 @@ Scoring is speed-based: a correct answer earns up to 1000 points scaled down by 
 | Frontend | React 18, Vite 5, Tailwind 3, wouter, framer-motion |
 | Realtime | Socket.IO 4.7 (client + server) |
 | Backend | Node 20, Express 4 |
-| AI | Anthropic SDK 0.29, model `claude-sonnet-4-20250514`, `web_search` tool |
+| AI | OpenRouter (plain `fetch`), default model `deepseek/deepseek-v4.1-flash`, `web` plugin |
 | Validation | Zod 3 (shared schemas) |
 | Build / deploy | npm workspaces, multi-stage Docker, Railway |
 
 ## Run it locally
 
-You need Node 20+ and an Anthropic API key.
+You need Node 20+ and an OpenRouter API key.
 
 ```bash
 # 1. install all workspaces
@@ -109,13 +109,13 @@ npm install
 
 # 2. set up env
 cp .env.example .env
-#    then edit .env and set ANTHROPIC_API_KEY=sk-ant-...
+#    then edit .env and set OPENROUTER_API_KEY=sk-or-...
 
 # 3. start both dev servers
 npm run dev
 ```
 
-The client runs on `http://localhost:5173` and the server on `http://localhost:3000`. The only required environment variable is `ANTHROPIC_API_KEY`; `PORT`, `NODE_ENV`, and `CLIENT_ORIGIN` are optional.
+The client runs on `http://localhost:5173` and the server on `http://localhost:3000`. The only required environment variable is `OPENROUTER_API_KEY`; `OPENROUTER_MODEL`, `OPENROUTER_REASONING`, `PORT`, `NODE_ENV`, and `CLIENT_ORIGIN` are optional.
 
 To open the QR-join flow from a phone on the same network, point the phone at the machine's LAN address rather than `localhost`.
 

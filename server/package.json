@@ -7,7 +7,6 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.29.0",
     "@trivia/shared": "0.0.1",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",

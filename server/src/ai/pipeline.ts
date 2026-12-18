@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Question, GenerationStage } from "@trivia/shared";
 import { randomUUID } from "crypto";
-import { createAnthropicClient } from "./client";
+import { chat, getModel } from "./client";
 import { PROMPTS } from "./prompts";
 
 const TopicExpansionSchema = z.object({
@@ -46,42 +46,25 @@ const DistractorSchema = z.object({
   ),
 });
 
-const MODEL = "claude-sonnet-4-20250514";
-const INPUT_USD_PER_MILLION_TOKENS = 3;
-const OUTPUT_USD_PER_MILLION_TOKENS = 15;
-
 type ProgressFn = (payload: { stage: GenerationStage; message: string; percent: number }) => void;
-type ClaudeCallStage = Exclude<GenerationStage, "complete">;
+type ModelCallStage = Exclude<GenerationStage, "complete">;
 
 type GenerationLogContext = {
   roomCode?: string;
   runId?: string;
 };
 
-type ClaudeCallContext = {
-  stage: ClaudeCallStage;
+type ModelCallContext = {
+  stage: ModelCallStage;
   roomCode: string;
   runId: string;
 };
 
-type ClaudeUsage = {
-  input_tokens?: unknown;
-  output_tokens?: unknown;
-  [key: string]: unknown;
-};
-
-type ClaudeCost = {
-  inputTokens: number;
-  outputTokens: number;
-  inputUsd: number;
-  outputUsd: number;
-  totalUsd: number;
-};
-
-type ClaudeCallResult = {
+type ModelCallResult = {
   text: string;
-  usage: ClaudeUsage;
-  cost: ClaudeCost;
+  costUsd: number;
+  promptTokens: number;
+  completionTokens: number;
 };
 
 function normalizeTopicValue(value: string | undefined, fallback: string): string {
@@ -105,28 +88,8 @@ function extractJson(text: string): string {
   return text.slice(first, last + 1);
 }
 
-function toNonNegativeInt(value: unknown): number {
-  const parsed = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return Math.floor(parsed);
-}
-
 function roundUsd(value: number): number {
   return Number(value.toFixed(6));
-}
-
-function estimateClaudeCost(usage: ClaudeUsage): ClaudeCost {
-  const inputTokens = toNonNegativeInt(usage.input_tokens);
-  const outputTokens = toNonNegativeInt(usage.output_tokens);
-  const inputUsd = (inputTokens / 1_000_000) * INPUT_USD_PER_MILLION_TOKENS;
-  const outputUsd = (outputTokens / 1_000_000) * OUTPUT_USD_PER_MILLION_TOKENS;
-  return {
-    inputTokens,
-    outputTokens,
-    inputUsd,
-    outputUsd,
-    totalUsd: inputUsd + outputUsd,
-  };
 }
 
 function structuredLog(payload: Record<string, unknown>, level: "log" | "error" = "log"): void {
@@ -141,62 +104,49 @@ function structuredLog(payload: Record<string, unknown>, level: "log" | "error" 
   console.log(line);
 }
 
-async function callClaude(
+async function callModel(
   prompt: string,
-  context: ClaudeCallContext,
+  context: ModelCallContext,
   allowSearch = false
-): Promise<ClaudeCallResult> {
-  const client = createAnthropicClient();
+): Promise<ModelCallResult> {
   const startedAtMs = Date.now();
-
-  const response = await client.messages.create({
-    model: MODEL,
-    max_tokens: 4096,
-    temperature: 0.4,
-    tools: allowSearch ? [{ type: "web_search_20250305", name: "web_search", max_uses: 5 } as any] : undefined,
-    messages: [{ role: "user", content: prompt }],
-  });
-
-  const usage = (response.usage ?? {}) as ClaudeUsage;
-  const cost = estimateClaudeCost(usage);
+  const result = await chat({ prompt, webSearch: allowSearch });
 
   structuredLog({
-    event: "anthropic_cost",
+    event: "openrouter_cost",
     roomCode: context.roomCode,
     runId: context.runId,
     stage: context.stage,
-    model: MODEL,
+    model: result.model,
+    generationId: result.generationId,
     allowSearch,
-    stopReason: response.stop_reason,
+    finishReason: result.finishReason,
     durationMs: Date.now() - startedAtMs,
-    inputTokens: cost.inputTokens,
-    outputTokens: cost.outputTokens,
-    inputUsd: roundUsd(cost.inputUsd),
-    outputUsd: roundUsd(cost.outputUsd),
-    totalUsd: roundUsd(cost.totalUsd),
-    usage,
+    promptTokens: result.usage.promptTokens,
+    completionTokens: result.usage.completionTokens,
+    costUsd: roundUsd(result.usage.costUsd),
   });
 
-  const text = response.content
-    .filter((item): item is { type: "text"; text: string } => item.type === "text")
-    .map((item) => item.text)
-    .join("\n");
-
-  if (!text) {
+  if (!result.text) {
     structuredLog(
       {
-        event: "anthropic_response_warning",
+        event: "openrouter_response_warning",
         roomCode: context.roomCode,
         runId: context.runId,
         stage: context.stage,
-        message: "No text blocks in Claude response.",
-        contentTypes: response.content.map((item) => item.type),
+        message: "Empty response from model.",
+        finishReason: result.finishReason,
       },
       "error"
     );
   }
 
-  return { text, usage, cost };
+  return {
+    text: result.text,
+    costUsd: result.usage.costUsd,
+    promptTokens: result.usage.promptTokens,
+    completionTokens: result.usage.completionTokens,
+  };
 }
 
 export async function generateQuestions(
@@ -214,11 +164,11 @@ export async function generateQuestions(
     totalUsd: 0,
   };
 
-  const addCallCost = (cost: ClaudeCost) => {
+  const addCallCost = (call: ModelCallResult) => {
     totals.callCount += 1;
-    totals.inputTokens += cost.inputTokens;
-    totals.outputTokens += cost.outputTokens;
-    totals.totalUsd += cost.totalUsd;
+    totals.inputTokens += call.promptTokens;
+    totals.outputTokens += call.completionTokens;
+    totals.totalUsd += call.costUsd;
   };
 
   try {
@@ -232,12 +182,12 @@ export async function generateQuestions(
     INTERESTS: JSON.stringify(interests, null, 2),
     QUESTION_COUNT: String(questionCount),
   });
-  const topicResponse = await callClaude(topicPrompt, {
+  const topicResponse = await callModel(topicPrompt, {
     stage: "topic_expansion",
     roomCode,
     runId,
   });
-  addCallCost(topicResponse.cost);
+  addCallCost(topicResponse);
   const topicJson = TopicExpansionSchema.parse(
     JSON.parse(extractJson(topicResponse.text))
   );
@@ -262,7 +212,7 @@ export async function generateQuestions(
   const factPrompt = interpolate(PROMPTS.factExtraction, {
     SUBTOPICS: JSON.stringify(subtopics, null, 2),
   });
-  const factResponse = await callClaude(
+  const factResponse = await callModel(
     factPrompt,
     {
       stage: "fact_extraction",
@@ -271,7 +221,7 @@ export async function generateQuestions(
     },
     true
   );
-  addCallCost(factResponse.cost);
+  addCallCost(factResponse);
   const factJson = FactExtractionSchema.parse(JSON.parse(extractJson(factResponse.text)));
   const enrichedFacts = factJson.facts.map((fact) => ({
     subInterest: normalizeTopicValue(fact.subtopic, "General"),
@@ -293,12 +243,12 @@ export async function generateQuestions(
     FACTS: JSON.stringify(enrichedFacts, null, 2),
     QUESTION_COUNT: String(questionCount),
   });
-  const questionResponse = await callClaude(questionPrompt, {
+  const questionResponse = await callModel(questionPrompt, {
     stage: "question_formulation",
     roomCode,
     runId,
   });
-  addCallCost(questionResponse.cost);
+  addCallCost(questionResponse);
   const questionJson = QuestionFormulationSchema.parse(
     JSON.parse(extractJson(questionResponse.text))
   );
@@ -324,12 +274,12 @@ export async function generateQuestions(
   const distractorPrompt = interpolate(PROMPTS.distractorGeneration, {
     QUESTIONS: JSON.stringify(normalizedQuestions, null, 2),
   });
-  const distractorResponse = await callClaude(distractorPrompt, {
+  const distractorResponse = await callModel(distractorPrompt, {
     stage: "distractor_generation",
     roomCode,
     runId,
   });
-  addCallCost(distractorResponse.cost);
+  addCallCost(distractorResponse);
   const distractorJson = DistractorSchema.parse(
     JSON.parse(extractJson(distractorResponse.text))
   );
@@ -356,11 +306,11 @@ export async function generateQuestions(
   const outputQuestions = finalizedQuestions.slice(0, questionCount);
 
   structuredLog({
-    event: "anthropic_cost_summary",
+    event: "openrouter_cost_summary",
     status: "ok",
     roomCode,
     runId,
-    model: MODEL,
+    model: getModel(),
     callCount: totals.callCount,
     inputTokens: totals.inputTokens,
     outputTokens: totals.outputTokens,
@@ -373,11 +323,11 @@ export async function generateQuestions(
   } catch (error) {
     structuredLog(
       {
-        event: "anthropic_cost_summary",
+        event: "openrouter_cost_summary",
         status: "failed",
         roomCode,
         runId,
-        model: MODEL,
+        model: getModel(),
         callCount: totals.callCount,
         inputTokens: totals.inputTokens,
         outputTokens: totals.outputTokens,
