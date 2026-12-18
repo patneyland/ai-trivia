@@ -8,7 +8,7 @@ AI builds a trivia game live from your group's interests, grounded in real web-s
 [![OpenRouter](https://img.shields.io/badge/OpenRouter-any%20model-6566F1)](https://openrouter.ai/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
 
-> ▶ Play live: `<ADD RAILWAY URL>`
+> ▶ Play live: https://trivia.neylandsolutions.com
 
 <!--
   SCREENSHOT + GIF: add the two files below under docs/, then move the two
@@ -97,7 +97,7 @@ Scoring is speed-based: a correct answer earns up to 1000 points scaled down by 
 | Backend | Node 20, Express 4 |
 | AI | OpenRouter (plain `fetch`), default model `deepseek/deepseek-v4.1-flash`, `web` plugin |
 | Validation | Zod 3 (shared schemas) |
-| Build / deploy | npm workspaces, Vercel (Railway until the domain moves) |
+| Build / deploy | npm workspaces, Vercel, Neon Postgres |
 
 ## Run it locally
 
@@ -121,7 +121,7 @@ To open the QR-join flow from a phone on the same network, point the phone at th
 
 ## Deploy
 
-Moving from Railway to Vercel + Neon is in progress; see `docs/vercel-migration.md`.
+Runs on Vercel (team `neyland-solutions`, project `ai-trivia`) with Neon; history in `docs/vercel-migration.md`.
 
 On Vercel the built client (`client/dist`) is served as static files and the game's
 Socket.IO server runs as a Function (`api/socket.js`, from `server/src/vercel.ts`) at
@@ -141,8 +141,6 @@ Variables:
 | `MAX_GAMES_PER_HOUR` | no (20) | Cap on games started across the server per rolling hour |
 | `MAX_ACTIVE_GENERATIONS` | no (3) | Cap on games being generated at the same time |
 
-Until the domain moves, Railway still runs the same code from `main` (Railpack,
-`npm run dev`), with rooms in memory.
 
 ## Known limitations
 

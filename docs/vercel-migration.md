@@ -42,9 +42,9 @@ would end up on copies that don't know about each other.
 2. Done: Vercel project `ai-trivia` (team `neyland-solutions`) deploys `main`, with
    `HOST_PIN`, `OPENROUTER_API_KEY` and `DATABASE_URL` (Neon's **direct** address,
    not `-pooler`: the adapter holds a LISTEN connection).
-3. Deploy a preview and play a real game on two phones plus a laptop.
-4. Move `trivia.neylandsolutions.com` from Railway to Vercel.
-5. Delete the Railway `trivia` project. (`Dockerfile` and `railway.toml` are already gone: Railway builds with Railpack, and they made Vercel misdetect the project.)
+3. Done 2026-12-18: live 5-question games (host + 2 phones) passed on the Vercel URL and the domain. Still worth one game on real phones.
+4. Done 2026-12-18: `trivia.neylandsolutions.com` CNAME (SiteGround DNS) points to Vercel.
+5. Done 2026-12-18: Railway services deleted; the empty Railway project can be removed in the dashboard. (`Dockerfile` and `railway.toml` are already gone: Railway builds with Railpack, and they made Vercel misdetect the project.)
 
 ## Limits to know about
 
