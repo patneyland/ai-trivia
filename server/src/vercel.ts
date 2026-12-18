@@ -21,7 +21,6 @@ setUpTrivia(io);
 function restorePath(req: http.IncomingMessage) {
   const url = req.url ?? "/";
   const [pathname, query = ""] = url.split("?");
-  if (pathname.startsWith(SOCKET_PATH)) return;
   if (pathname === "/api/socket" || pathname.startsWith("/api/socket/")) {
     req.url = `${SOCKET_PATH}/${query ? `?${query}` : ""}`;
   }

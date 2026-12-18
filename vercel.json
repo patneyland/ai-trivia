@@ -12,7 +12,7 @@
   },
   "rewrites": [
     {
-      "source": "/api/socket/:path*",
+      "source": "/api/socket/(.*)",
       "destination": "/api/socket"
     },
     {
