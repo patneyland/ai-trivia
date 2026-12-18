@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "concurrently \"npm run dev --workspace=server\" \"npm run dev --workspace=client\"",
     "build": "npm run build --workspace=shared && npm run build --workspace=server && npm run build --workspace=client",
-    "start": "node server/dist/index.js"
+    "start": "node server/dist/index.js",
+    "test": "node tests/socket-flow.cjs && node tests/reconnect-flow.cjs"
   },
   "devDependencies": {
     "concurrently": "^9.0.0"

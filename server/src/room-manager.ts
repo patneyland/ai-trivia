@@ -1,8 +1,21 @@
+import { randomBytes, randomUUID } from "crypto";
 import { Room, Player, Question } from "@trivia/shared";
 
 const rooms = new Map<string, Room>();
 const playerToRoom = new Map<string, string>();
 const roomTimers = new Map<string, NodeJS.Timeout>();
+
+// Players have a stable id that survives reconnects; sockets come and go.
+const socketToPlayer = new Map<string, string>();
+const playerToSocket = new Map<string, string>();
+// Secret token kept on the device -> player id. Lets a phone rejoin after sleep or refresh.
+const sessions = new Map<string, string>();
+const playerToSession = new Map<string, string>();
+// Pending removal of a disconnected player (or room, for the host).
+const graceTimers = new Map<string, NodeJS.Timeout>();
+
+export const PLAYER_GRACE_MS = Number(process.env.PLAYER_GRACE_MS) || 2 * 60_000;
+export const HOST_GRACE_MS = Number(process.env.HOST_GRACE_MS) || 5 * 60_000;
 
 const ROOM_CODE_LENGTH = 6;
 
@@ -28,7 +41,98 @@ function createPlayer(id: string, name: string): Player {
     interests: [],
     isHost: false,
     hasSubmittedInterests: false,
+    connected: true,
   };
+}
+
+export function newPlayerId(): string {
+  return randomUUID();
+}
+
+export function createSession(playerId: string): string {
+  const existing = playerToSession.get(playerId);
+  if (existing) return existing;
+  const token = randomBytes(24).toString("base64url");
+  sessions.set(token, playerId);
+  playerToSession.set(playerId, token);
+  return token;
+}
+
+export function getPlayerIdForSession(token: string): string | null {
+  return sessions.get(token) ?? null;
+}
+
+function forgetPlayer(playerId: string): void {
+  playerToRoom.delete(playerId);
+  const token = playerToSession.get(playerId);
+  if (token) sessions.delete(token);
+  playerToSession.delete(playerId);
+  cancelGrace(playerId);
+  const socketId = playerToSocket.get(playerId);
+  if (socketId) socketToPlayer.delete(socketId);
+  playerToSocket.delete(playerId);
+}
+
+/** Point this socket at a player. Returns the socket the player was on before, if different. */
+export function bindSocket(socketId: string, playerId: string): string | null {
+  const previousPlayer = socketToPlayer.get(socketId);
+  if (previousPlayer && previousPlayer !== playerId) {
+    playerToSocket.delete(previousPlayer);
+  }
+  const previousSocket = playerToSocket.get(playerId) ?? null;
+  if (previousSocket && previousSocket !== socketId) {
+    socketToPlayer.delete(previousSocket);
+  }
+  socketToPlayer.set(socketId, playerId);
+  playerToSocket.set(playerId, socketId);
+  return previousSocket && previousSocket !== socketId ? previousSocket : null;
+}
+
+/** Forget this socket. Returns the player id only if this was that player's current socket. */
+export function unbindSocket(socketId: string): string | null {
+  const playerId = socketToPlayer.get(socketId);
+  socketToPlayer.delete(socketId);
+  if (!playerId || playerToSocket.get(playerId) !== socketId) return null;
+  playerToSocket.delete(playerId);
+  return playerId;
+}
+
+export function getPlayerIdForSocket(socketId: string): string | null {
+  return socketToPlayer.get(socketId) ?? null;
+}
+
+export function scheduleGrace(playerId: string, ms: number, onExpire: () => void): void {
+  cancelGrace(playerId);
+  const timer = setTimeout(() => {
+    graceTimers.delete(playerId);
+    onExpire();
+  }, ms);
+  timer.unref(); // the HTTP server keeps the process alive; this alone shouldn't
+  graceTimers.set(playerId, timer);
+}
+
+export function cancelGrace(playerId: string): void {
+  const timer = graceTimers.get(playerId);
+  if (timer) clearTimeout(timer);
+  graceTimers.delete(playerId);
+}
+
+export function setPlayerConnected(room: Room, playerId: string, connected: boolean): void {
+  if (room.hostId === playerId) {
+    room.hostConnected = connected;
+    return;
+  }
+  const player = room.players.find((item) => item.id === playerId);
+  if (player) player.connected = connected;
+}
+
+/** Close a room and forget everyone in it. */
+export function deleteRoom(code: string): void {
+  const room = rooms.get(code);
+  clearTimer(code);
+  if (!room) return;
+  [room.hostId, ...room.players.map((player) => player.id)].forEach(forgetPlayer);
+  rooms.delete(code);
 }
 
 export function createRoom(playerId: string): Room {
@@ -40,6 +144,7 @@ export function createRoom(playerId: string): Room {
   const room: Room = {
     code,
     hostId: playerId,
+    hostConnected: true,
     state: "lobby",
     players: [],
     questions: [],
@@ -124,25 +229,22 @@ export function recordAnswer(
   room.answers[key][playerId] = payload;
 }
 
+/** Remove a player for good. Removing the host closes the room (returns null). */
 export function removePlayer(playerId: string): Room | null {
   const code = playerToRoom.get(playerId);
-  if (!code) return null;
-
-  const room = rooms.get(code);
-  playerToRoom.delete(playerId);
-  if (!room) return null;
-
-  if (room.hostId === playerId) {
-    clearTimer(code);
-    room.players.forEach((player) => {
-      playerToRoom.delete(player.id);
-    });
-    rooms.delete(code);
+  const room = code ? rooms.get(code) : undefined;
+  if (!room) {
+    forgetPlayer(playerId);
     return null;
   }
 
-  room.players = room.players.filter((player) => player.id !== playerId);
+  if (room.hostId === playerId) {
+    deleteRoom(room.code);
+    return null;
+  }
 
+  forgetPlayer(playerId);
+  room.players = room.players.filter((player) => player.id !== playerId);
   return room;
 }
 
@@ -186,22 +288,29 @@ export function advanceQuestion(room: Room): Room {
   return room;
 }
 
+// Players whose phones are away don't hold up the game.
+function connectedPlayers(room: Room): Player[] {
+  return room.players.filter((player) => player.connected);
+}
+
 export function allPlayersSubmitted(room: Room): boolean {
-  if (room.players.length === 0) return false;
-  return room.players.every((player) => player.hasSubmittedInterests);
+  const players = connectedPlayers(room);
+  if (players.length === 0) return false;
+  return players.every((player) => player.hasSubmittedInterests);
 }
 
 export function allPlayersAnswered(room: Room): boolean {
-  if (room.players.length === 0) return false;
+  const players = connectedPlayers(room);
+  if (players.length === 0) return false;
   const key = String(room.currentQuestion);
   const answered = room.answers[key] ?? {};
-  return room.players.every((player) => player.id in answered);
+  return players.every((player) => player.id in answered);
 }
 
 export function getAnsweredCount(room: Room): number {
   const key = String(room.currentQuestion);
   const answered = room.answers[key] ?? {};
-  return room.players.filter((player) => player.id in answered).length;
+  return connectedPlayers(room).filter((player) => player.id in answered).length;
 }
 
 export function isPlayerInRoom(room: Room, playerId: string): boolean {

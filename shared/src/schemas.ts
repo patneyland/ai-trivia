@@ -7,6 +7,8 @@ export const PlayerSchema = z.object({
   interests: z.array(z.string()),
   isHost: z.boolean(),
   hasSubmittedInterests: z.boolean(),
+  // false while the player's phone is away (sleep, refresh, network drop)
+  connected: z.boolean(),
 });
 
 export const QuestionSchema = z.object({
@@ -30,6 +32,7 @@ export const RoomStateSchema = z.enum([
 export const RoomSchema = z.object({
   code: z.string(),
   hostId: z.string(),
+  hostConnected: z.boolean(),
   state: RoomStateSchema,
   players: z.array(PlayerSchema),
   questions: z.array(QuestionSchema),
@@ -51,6 +54,10 @@ export const RoomSchema = z.object({
 export const CreateRoomSchema = z.object({
   hostName: z.string().min(1).max(24).optional(),
   questionCount: z.number().int().min(5).max(50).optional(),
+});
+
+export const RejoinRoomSchema = z.object({
+  sessionToken: z.string().min(1).max(100),
 });
 
 export const JoinRoomSchema = z.object({

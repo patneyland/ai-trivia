@@ -75,13 +75,14 @@ async function run() {
     host.emit("create_room", { questionCount: 5 });
     room = (await joined).room;
     assert.equal(room.questionCount, 5);
+    const ids = new Map();
     for (const [socket, name] of [
       [a, "Ada"],
       [b, "Ben"],
     ]) {
       joined = event(socket, "room_joined");
       socket.emit("join_room", { code: room.code, playerName: name });
-      await joined;
+      ids.set(socket, (await joined).playerId);
     }
     const invalid = event(a, "error");
     a.emit("submit_interests", { interests: ["   "] });
@@ -91,12 +92,12 @@ async function run() {
         socket,
         "room_updated",
         ({ room: r }) =>
-          r.players.find((p) => p.id === socket.id)?.hasSubmittedInterests,
+          r.players.find((p) => p.id === ids.get(socket))?.hasSubmittedInterests,
       );
       socket.emit("submit_interests", { interests: [" Space "] });
       const state = (await ready).room;
       assert.deepEqual(
-        state.players.find((p) => p.id === socket.id).interests,
+        state.players.find((p) => p.id === ids.get(socket)).interests,
         ["Space"],
       );
     }

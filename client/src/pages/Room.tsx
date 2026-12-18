@@ -12,12 +12,22 @@ import {
   LoaderCircle,
   RotateCcw,
   Sparkles,
+  WifiOff,
   Timer,
   Trophy,
   Users,
   X,
 } from "lucide-react";
-import { socket, pendingJoin, clearPendingJoin } from "../lib/socket";
+import {
+  socket,
+  pendingJoin,
+  clearPendingJoin,
+  sessionExpired,
+  getTabSession,
+  getDeviceSession,
+  rejoin,
+  leaveRoom,
+} from "../lib/socket";
 import { formatCode } from "../lib/room-code";
 
 const TOPICS = [
@@ -72,6 +82,8 @@ export function Room() {
   const [, navigate] = useLocation();
   const [room, setRoom] = useState<RoomType | null>(null);
   const [playerId, setPlayerId] = useState("");
+  const [expired, setExpired] = useState(sessionExpired);
+  const [online, setOnline] = useState(socket.connected);
   const [progress, setProgress] = useState({ message: "", percent: 0 });
   const [error, setError] = useState("");
   const [interests, setInterests] = useState([""]);
@@ -102,11 +114,16 @@ export function Room() {
       setRoom(pendingJoin.room);
       setPlayerId(pendingJoin.playerId);
       clearPendingJoin();
+    } else if (socket.connected) {
+      // Arrived here without a fresh join (back button, reload race): claim our seat.
+      const saved = getTabSession();
+      if (saved && saved.code === params?.code?.toUpperCase()) rejoin(saved);
     }
 
     const onJoined = (payload: { room: RoomType; playerId: string }) => {
       setRoom(payload.room);
       setPlayerId(payload.playerId);
+      setExpired(false);
       clearPendingJoin();
     };
 
@@ -119,13 +136,21 @@ export function Room() {
       setInterestPending(false);
     };
 
+    const onExpired = () => {
+      setExpired(true);
+      setRoom(null);
+    };
+    const onConnected = () => setOnline(true);
     const onDisconnected = () => {
+      setOnline(false);
       if (interestPendingRef.current) {
         interestPendingRef.current = false;
         setInterestPending(false);
         setInterestError("Connection lost. Please try again when connected.");
       }
     };
+    socket.on("connect", onConnected);
+    socket.on("session_expired", onExpired);
     socket.on("disconnect", onDisconnected);
     socket.on("connect_error", onDisconnected);
     socket.on("room_joined", onJoined);
@@ -134,6 +159,8 @@ export function Room() {
     socket.on("generation_error", onError);
     socket.on("error", onError);
     return () => {
+      socket.off("connect", onConnected);
+      socket.off("session_expired", onExpired);
       socket.off("disconnect", onDisconnected);
       socket.off("connect_error", onDisconnected);
       socket.off("room_joined", onJoined);
@@ -186,13 +213,16 @@ export function Room() {
     () => (room ? sortByScore(room.players) : []),
     [room],
   );
-  const readyPlayers = room
-    ? room.players.filter((player) => player.hasSubmittedInterests).length
-    : 0;
-  const canStartGame = room
-    ? room.players.length > 0 &&
-      room.players.every((player) => player.hasSubmittedInterests)
-    : false;
+  // Players whose phones dropped don't block the game.
+  const herePlayers = room
+    ? room.players.filter((player) => player.connected)
+    : [];
+  const readyPlayers = herePlayers.filter(
+    (player) => player.hasSubmittedInterests,
+  ).length;
+  const canStartGame =
+    herePlayers.length > 0 &&
+    herePlayers.every((player) => player.hasSubmittedInterests);
   const answeredPlayers = room?.answeredCount ?? 0;
   const submittedInterests = Boolean(me?.hasSubmittedInterests);
 
@@ -282,13 +312,70 @@ export function Room() {
   }, [room, isHost]);
 
   if (!room) {
+    const code = params?.code?.toUpperCase() ?? "";
+    const tabSaved = getTabSession();
+    const deviceSaved = getDeviceSession();
+    const rejoining = online && !expired && tabSaved?.code === code;
+    let body;
+    if (expired) {
+      body = (
+        <>
+          <h2 className="text-2xl font-bold">This game has ended</h2>
+          <p className="text-sm text-gray-600">
+            The room closed. Ask the host for a new code.
+          </p>
+          <button
+            onClick={() => navigate("/")}
+            className="primary-action mt-2 w-full"
+          >
+            Home
+          </button>
+        </>
+      );
+    } else if (!online || rejoining) {
+      body = (
+        <>
+          <LoaderCircle className="mx-auto h-8 w-8 animate-spin" />
+          <h2 className="text-2xl font-bold">Connecting...</h2>
+          <p className="text-sm text-gray-600">Getting you back into the game.</p>
+        </>
+      );
+    } else if (deviceSaved?.code === code) {
+      body = (
+        <>
+          <h2 className="text-2xl font-bold">Welcome back</h2>
+          <p className="text-sm text-gray-600">
+            Your spot in room {formatCode(code)} is saved.
+          </p>
+          <button
+            onClick={() => rejoin(deviceSaved)}
+            className="primary-action mt-2 w-full"
+          >
+            Rejoin game
+          </button>
+        </>
+      );
+    } else {
+      body = (
+        <>
+          <h2 className="text-2xl font-bold">You're not in this game</h2>
+          <p className="text-sm text-gray-600">
+            Join room {formatCode(code)} to play.
+          </p>
+          <button
+            onClick={() => navigate(`/join-room?code=${code}`)}
+            className="primary-action mt-2 w-full"
+          >
+            Join this game
+          </button>
+        </>
+      );
+    }
     return (
       <div className="min-h-[100dvh] bg-gray-50 p-4">
         <div className="mx-auto flex min-h-[80dvh] max-w-lg items-center justify-center">
-          <div className="w-full rounded-lg border-[3px] border-gray-800 bg-white p-4 text-center">
-            <LoaderCircle className="mx-auto h-8 w-8 animate-spin" />
-            <h2 className="mt-2 text-2xl font-bold">Connecting...</h2>
-            <p className="text-sm text-gray-600">Waiting for room data.</p>
+          <div className="w-full space-y-2 rounded-lg border-[3px] border-gray-800 bg-white p-4 text-center">
+            {body}
           </div>
         </div>
       </div>
@@ -320,9 +407,28 @@ export function Room() {
           </div>
           <div className="flex items-center gap-2 text-xs text-gray-600">
             <Users className="h-4 w-4" />
-            <span>{room.players.length} players</span>
+            <span>{herePlayers.length} players</span>
           </div>
         </div>
+
+        {!online && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+          >
+            <WifiOff className="h-4 w-4 shrink-0" />
+            Reconnecting... your spot and score are saved.
+          </div>
+        )}
+        {online && !isHost && !room.hostConnected && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+          >
+            <WifiOff className="h-4 w-4 shrink-0" />
+            The host lost connection. Waiting for them to come back...
+          </div>
+        )}
 
         {(room.state === "lobby" || room.state === "collecting_interests") && (
           <>
@@ -353,14 +459,14 @@ export function Room() {
                     <div className="mb-3 flex justify-between gap-4">
                       <h2 className="font-semibold">Players</h2>
                       <p className="text-sm text-gray-500">
-                        {readyPlayers}/{room.players.length} ready
+                        {readyPlayers}/{herePlayers.length} ready
                       </p>
                     </div>
                     <ul className="divide-y divide-gray-200">
                       {room.players.map((player) => (
                         <li
                           key={player.id}
-                          className="flex items-center justify-between gap-3 py-4"
+                          className={`flex items-center justify-between gap-3 py-4 ${player.connected ? "" : "opacity-50"}`}
                         >
                           <span className="flex min-w-0 items-center gap-3">
                             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-200 font-semibold">
@@ -373,12 +479,21 @@ export function Room() {
                           <span
                             className={`flex shrink-0 items-center gap-1 text-xs ${player.hasSubmittedInterests ? "text-green-700" : "text-gray-500"}`}
                           >
-                            {player.hasSubmittedInterests && (
-                              <Check className="h-4 w-4" />
+                            {!player.connected ? (
+                              <>
+                                <WifiOff className="h-4 w-4" />
+                                Reconnecting...
+                              </>
+                            ) : (
+                              <>
+                                {player.hasSubmittedInterests && (
+                                  <Check className="h-4 w-4" />
+                                )}
+                                {player.hasSubmittedInterests
+                                  ? "Ready"
+                                  : "Choosing a topic"}
+                              </>
                             )}
-                            {player.hasSubmittedInterests
-                              ? "Ready"
-                              : "Choosing a topic"}
                           </span>
                         </li>
                       ))}
@@ -402,8 +517,14 @@ export function Room() {
                     )}
                   </div>
                 </div>
-                <button onClick={() => navigate("/")} className="quiet-action">
-                  Leave game
+                <button
+                  onClick={() => {
+                    leaveRoom();
+                    navigate("/");
+                  }}
+                  className="quiet-action"
+                >
+                  End game
                 </button>
               </>
             ) : !submittedInterests ? (
@@ -695,7 +816,7 @@ export function Room() {
                 {isHost && (
                   <div className="mt-4 py-3">
                     <div className="mb-2 text-xl text-gray-700">
-                      Answers received: {answeredPlayers}/{room.players.length}
+                      Answers received: {answeredPlayers}/{herePlayers.length}
                     </div>
                   </div>
                 )}
@@ -832,21 +953,28 @@ export function Room() {
             </div>
             <div className="flex gap-3">
               <button
-                onClick={() => navigate("/")}
+                onClick={() => {
+                  leaveRoom();
+                  navigate("/");
+                }}
                 className="flex flex-1 items-center justify-center gap-2 rounded-lg border-2 border-gray-800 bg-white px-6 py-3 text-sm font-medium"
               >
                 <Home className="h-4 w-4" />
                 Home
               </button>
-              <button
-                onClick={() =>
-                  isHost ? socket.emit("collect_interests") : navigate("/")
-                }
-                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-gray-800 px-6 py-3 text-sm font-medium text-white"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Play Again
-              </button>
+              {isHost ? (
+                <button
+                  onClick={() => socket.emit("collect_interests")}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-gray-800 px-6 py-3 text-sm font-medium text-white"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Play Again
+                </button>
+              ) : (
+                <p className="flex flex-1 items-center justify-center text-center text-sm text-gray-600">
+                  Stay here: the host can start another round.
+                </p>
+              )}
             </div>
           </div>
         )}

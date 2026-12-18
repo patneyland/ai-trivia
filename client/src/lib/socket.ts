@@ -2,7 +2,7 @@ import { io, Socket } from "socket.io-client";
 import type {
   ClientToServerEvents,
   ServerToClientEvents,
-  Room,
+  RoomJoinedPayload,
 } from "@trivia/shared";
 
 const url =
@@ -14,12 +14,97 @@ export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(url
 });
 
 /** Cached room_joined payload so late-mounting components can read it. */
-export let pendingJoin: { room: Room; playerId: string } | null = null;
+export let pendingJoin: RoomJoinedPayload | null = null;
 
 export function clearPendingJoin() {
   pendingJoin = null;
 }
 
+/** Set when the server says our saved game is gone, so a late-mounting Room can show it. */
+export let sessionExpired = false;
+
+// ---- Saved session: lets a phone rejoin after sleep, a network drop or a refresh ----
+//
+// sessionStorage is per tab, so two tabs on one laptop stay separate players and a
+// refresh rejoins automatically. localStorage is the backup for a phone whose browser
+// closed the tab; that path needs a tap ("Rejoin game"), never happens on its own.
+
+export type SavedSession = { sessionToken: string; code: string };
+const SESSION_KEY = "trivia-session";
+
+function read(storage: Storage): SavedSession | null {
+  try {
+    const raw = storage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.sessionToken === "string" && typeof parsed?.code === "string") {
+      return parsed;
+    }
+  } catch {
+    // storage blocked or corrupt: behave as if nothing is saved
+  }
+  return null;
+}
+
+/** The session this tab is playing in, if any. */
+export function getTabSession(): SavedSession | null {
+  return read(sessionStorage);
+}
+
+/** A session left by an earlier tab on this device (needs a tap to use). */
+export function getDeviceSession(): SavedSession | null {
+  return read(localStorage);
+}
+
+function save(session: SavedSession) {
+  const raw = JSON.stringify(session);
+  try {
+    sessionStorage.setItem(SESSION_KEY, raw);
+    localStorage.setItem(SESSION_KEY, raw);
+  } catch {
+    // private mode etc.: reconnect just won't survive a refresh
+  }
+}
+
+export function clearSavedSession() {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function rejoin(session: SavedSession) {
+  sessionExpired = false;
+  socket.emit("rejoin_room", { sessionToken: session.sessionToken });
+}
+
+/** Leave the game for good (host leaving closes it for everyone). */
+export function leaveRoom() {
+  socket.emit("leave_room");
+  clearSavedSession();
+  pendingJoin = null;
+}
+
+function onRoomPage(code: string) {
+  return window.location.pathname.toUpperCase() === `/ROOM/${code.toUpperCase()}`;
+}
+
 socket.on("room_joined", (payload) => {
   pendingJoin = payload;
+  sessionExpired = false;
+  save({ sessionToken: payload.sessionToken, code: payload.room.code });
+});
+
+socket.on("session_expired", () => {
+  clearSavedSession();
+  pendingJoin = null;
+  sessionExpired = true;
+});
+
+// Every (re)connect gets a new socket on the server; claim our seat back.
+socket.on("connect", () => {
+  const session = getTabSession();
+  if (session && onRoomPage(session.code)) rejoin(session);
 });

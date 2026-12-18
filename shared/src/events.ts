@@ -13,8 +13,17 @@ export type GenerationProgress = {
   percent: number;
 };
 
+export type RoomJoinedPayload = {
+  room: Room;
+  playerId: string;
+  // Secret kept on the device so this player can rejoin after a disconnect.
+  sessionToken: string;
+};
+
 export type ServerToClientEvents = {
-  room_joined: (payload: { room: Room; playerId: string }) => void;
+  room_joined: (payload: RoomJoinedPayload) => void;
+  // The saved session no longer matches a live game (room closed or player removed).
+  session_expired: () => void;
   room_updated: (payload: { room: Room }) => void;
   generation_progress: (payload: GenerationProgress) => void;
   generation_error: (payload: { message: string; details?: string }) => void;
@@ -28,6 +37,8 @@ export type AnswerAcknowledgment =
 export type ClientToServerEvents = {
   create_room: (payload: { hostName?: string; questionCount?: number }) => void;
   join_room: (payload: { code: string; playerName: string }) => void;
+  rejoin_room: (payload: { sessionToken: string }) => void;
+  leave_room: () => void;
   update_settings: (payload: {
     questionCount: number;
     timerSeconds: number;

@@ -4,14 +4,29 @@ Run from the repository root:
 
 ```sh
 npm run build
-node tests/socket-flow.cjs
+npm test
 ```
+
+`npm test` runs both checks below.
 
 The check uses the built socket handlers, three independent Socket.IO clients,
 and in-process fixed questions. It makes no AI requests and requires no secrets.
 It covers room defaults and custom count, trimmed interests, duplicate start
 requests, answer visibility and acknowledgments, duplicate/stale/invalid answers,
 scoring once, timer expiry, host advancement, results, and replay.
+
+`tests/reconnect-flow.cjs` covers dropped connections with short grace periods:
+a sleeping phone keeps its seat and score, the question reveals without waiting
+for the sleeper, rejoining with the saved session restores the same player, a bad
+session is refused, the host can drop and come back, players and hosts who stay
+away past the grace period are removed (the room closes for the host), and leaving
+or joining another room never leaves a ghost player behind.
+
+Grace periods default to 2 minutes for players and 5 for the host; override with
+`PLAYER_GRACE_MS` and `HOST_GRACE_MS` (milliseconds).
+
+For a real reconnect check in the browser: join from a second tab, refresh it
+mid-question, and confirm the same name and score come back.
 
 For manual browser checks, run `node tests/socket-flow.cjs --serve` and
 `npm run dev --workspace=client` in separate terminals. The test server binds

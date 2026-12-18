@@ -2,6 +2,7 @@ import type { Server, Socket } from "socket.io";
 import {
   CreateRoomSchema,
   JoinRoomSchema,
+  RejoinRoomSchema,
   SubmitAnswerSchema,
   SubmitInterestsSchema,
   UpdateSettingsSchema,
@@ -11,27 +12,43 @@ import type {
   ServerToClientEvents,
 } from "@trivia/shared";
 import {
+  HOST_GRACE_MS,
+  PLAYER_GRACE_MS,
   advanceQuestion,
   allPlayersAnswered,
   allPlayersSubmitted,
+  bindSocket,
+  cancelGrace,
   clearInterests,
   clearTimer,
   createRoom,
+  createSession,
+  deleteRoom,
   getAnsweredCount,
+  getPlayerIdForSession,
+  getPlayerIdForSocket,
   getRoomByCode,
   getRoomForPlayer,
   isPlayerInRoom,
   joinRoom,
+  newPlayerId,
   recordAnswer,
   removePlayer,
   resetForNewRound,
+  scheduleGrace,
+  setPlayerConnected,
   setPlayerInterests,
   setRoomQuestions,
   setRoomState,
   startTimer,
+  unbindSocket,
   updateSettings,
 } from "./room-manager";
 import { generateQuestions } from "./ai/pipeline";
+
+type TriviaServer = Server<ClientToServerEvents, ServerToClientEvents>;
+type TriviaSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+type LiveRoom = NonNullable<ReturnType<typeof getRoomByCode>>;
 
 function publicRoom(room: ReturnType<typeof getRoomByCode>) {
   if (!room) return null;
@@ -67,9 +84,7 @@ function scoreAnswer(
   return Math.max(0, score);
 }
 
-function revealCurrentQuestion(
-  room: NonNullable<ReturnType<typeof getRoomByCode>>,
-): void {
+function revealCurrentQuestion(room: LiveRoom): void {
   clearTimer(room.code);
   const question = room.questions[room.currentQuestion];
   if (!question) return;
@@ -90,10 +105,7 @@ function revealCurrentQuestion(
   setRoomState(room, "revealing");
 }
 
-function startCurrentQuestion(
-  io: Server<ClientToServerEvents, ServerToClientEvents>,
-  room: NonNullable<ReturnType<typeof getRoomByCode>>,
-): boolean {
+function startCurrentQuestion(io: TriviaServer, room: LiveRoom): boolean {
   if (!room.questions[room.currentQuestion]) {
     clearTimer(room.code);
     setRoomState(room, "lobby");
@@ -112,24 +124,78 @@ function startCurrentQuestion(
   return true;
 }
 
-export function registerSocketHandlers(
-  io: Server<ClientToServerEvents, ServerToClientEvents>,
-  socket: Socket<ClientToServerEvents, ServerToClientEvents>,
-) {
+/** If the players still here have all answered, don't make them wait out the timer. */
+function revealIfEveryoneAnswered(room: LiveRoom): void {
+  if (room.state === "playing" && allPlayersAnswered(room)) {
+    revealCurrentQuestion(room);
+  }
+}
+
+function closeRoom(io: TriviaServer, roomCode: string, message: string): void {
+  io.to(roomCode).emit("error", { message });
+  io.to(roomCode).emit("session_expired");
+  io.in(roomCode).socketsLeave(roomCode);
+  deleteRoom(roomCode);
+}
+
+/** Take whoever this socket is playing as out of their room for good (explicit leave). */
+function leaveCurrentRoom(io: TriviaServer, socket: TriviaSocket): void {
+  const playerId = getPlayerIdForSocket(socket.id);
+  if (!playerId) return;
+  const room = getRoomForPlayer(playerId);
+  unbindSocket(socket.id);
+  if (!room) {
+    removePlayer(playerId);
+    return;
+  }
+  socket.leave(room.code);
+  if (room.hostId === playerId) {
+    closeRoom(io, room.code, "The host ended the game.");
+    return;
+  }
+  const remaining = removePlayer(playerId);
+  if (remaining) {
+    revealIfEveryoneAnswered(remaining);
+    emitRoom(io, remaining.code);
+  }
+}
+
+function sendJoined(socket: TriviaSocket, room: LiveRoom, playerId: string) {
+  socket.emit("room_joined", {
+    room: publicRoom(room)!,
+    playerId,
+    sessionToken: createSession(playerId),
+  });
+}
+
+export function registerSocketHandlers(io: TriviaServer, socket: TriviaSocket) {
+  /** The room and stable player id behind this socket, if any. */
+  const current = () => {
+    const playerId = getPlayerIdForSocket(socket.id);
+    if (!playerId) return null;
+    const room = getRoomForPlayer(playerId);
+    if (!room) return null;
+    return { playerId, room };
+  };
+  const asHost = () => {
+    const ctx = current();
+    return ctx && ctx.room.hostId === ctx.playerId ? ctx : null;
+  };
+
   socket.on("create_room", (payload) => {
     const parsed = CreateRoomSchema.safeParse(payload);
     if (!parsed.success) {
       socket.emit("error", { message: "Invalid host details." });
       return;
     }
-    const room = createRoom(socket.id);
+    leaveCurrentRoom(io, socket);
+    const playerId = newPlayerId();
+    const room = createRoom(playerId);
     if (parsed.data.questionCount !== undefined)
       updateSettings(room, { questionCount: parsed.data.questionCount });
+    bindSocket(socket.id, playerId);
     socket.join(room.code);
-    socket.emit("room_joined", {
-      room: publicRoom(room)!,
-      playerId: socket.id,
-    });
+    sendJoined(socket, room, playerId);
   });
 
   socket.on("join_room", (payload) => {
@@ -144,24 +210,65 @@ export function registerSocketHandlers(
       socket.emit("error", { message: "Room not found." });
       return;
     }
-    if (existingRoom.hostId === socket.id) {
-      socket.emit("error", {
-        message: "Host controls the room and cannot join as a player.",
-      });
+    const ctx = current();
+    if (ctx && ctx.room.code === code) {
+      if (ctx.room.hostId === ctx.playerId) {
+        socket.emit("error", {
+          message: "Host controls the room and cannot join as a player.",
+        });
+        return;
+      }
+      // Already in this room (e.g. double tap): just resend the state.
+      sendJoined(socket, ctx.room, ctx.playerId);
       return;
     }
 
-    const room = joinRoom(code, socket.id, parsed.data.playerName);
+    leaveCurrentRoom(io, socket);
+    const playerId = newPlayerId();
+    const room = joinRoom(code, playerId, parsed.data.playerName.trim());
     if (!room) {
       socket.emit("error", { message: "Room not found." });
       return;
     }
+    bindSocket(socket.id, playerId);
     socket.join(code);
-    socket.emit("room_joined", {
-      room: publicRoom(room)!,
-      playerId: socket.id,
-    });
+    sendJoined(socket, room, playerId);
     emitRoom(io, code);
+  });
+
+  socket.on("rejoin_room", (payload) => {
+    const parsed = RejoinRoomSchema.safeParse(payload);
+    const playerId = parsed.success
+      ? getPlayerIdForSession(parsed.data.sessionToken)
+      : null;
+    const room = playerId ? getRoomForPlayer(playerId) : null;
+    if (
+      !playerId ||
+      !room ||
+      (room.hostId !== playerId && !isPlayerInRoom(room, playerId))
+    ) {
+      socket.emit("session_expired");
+      return;
+    }
+
+    // If this socket was someone else, that someone has left.
+    const other = getPlayerIdForSocket(socket.id);
+    if (other && other !== playerId) leaveCurrentRoom(io, socket);
+
+    const previousSocket = bindSocket(socket.id, playerId);
+    if (previousSocket) {
+      // Same player open in another tab or a dead connection: this one wins.
+      io.in(previousSocket).socketsLeave(room.code);
+    }
+    cancelGrace(playerId);
+    setPlayerConnected(room, playerId, true);
+    socket.join(room.code);
+    sendJoined(socket, room, playerId);
+    emitRoom(io, room.code);
+  });
+
+  socket.on("leave_room", () => {
+    leaveCurrentRoom(io, socket);
   });
 
   socket.on("update_settings", (payload) => {
@@ -170,15 +277,16 @@ export function registerSocketHandlers(
       socket.emit("error", { message: "Invalid settings." });
       return;
     }
-    const room = getRoomForPlayer(socket.id);
-    if (!room || room.hostId !== socket.id) return;
-    updateSettings(room, parsed.data);
-    emitRoom(io, room.code);
+    const ctx = asHost();
+    if (!ctx) return;
+    updateSettings(ctx.room, parsed.data);
+    emitRoom(io, ctx.room.code);
   });
 
   socket.on("collect_interests", () => {
-    const room = getRoomForPlayer(socket.id);
-    if (!room || room.hostId !== socket.id) return;
+    const ctx = asHost();
+    if (!ctx) return;
+    const { room } = ctx;
     if (room.state === "results") {
       resetForNewRound(room);
     }
@@ -194,21 +302,22 @@ export function registerSocketHandlers(
       socket.emit("error", { message: "Invalid interests." });
       return;
     }
-    const room = getRoomForPlayer(socket.id);
-    if (!room) return;
-    if (!isPlayerInRoom(room, socket.id)) {
+    const ctx = current();
+    if (!ctx) return;
+    if (!isPlayerInRoom(ctx.room, ctx.playerId)) {
       socket.emit("error", { message: "Only players can submit interests." });
       return;
     }
-    setPlayerInterests(room, socket.id, parsed.data.interests);
-    emitRoom(io, room.code);
+    setPlayerInterests(ctx.room, ctx.playerId, parsed.data.interests);
+    emitRoom(io, ctx.room.code);
   });
 
   socket.on("start_game", async () => {
-    const room = getRoomForPlayer(socket.id);
-    if (!room || room.hostId !== socket.id) return;
+    const ctx = asHost();
+    if (!ctx) return;
+    const { room } = ctx;
     if (room.state !== "lobby" && room.state !== "collecting_interests") return;
-    if (room.players.length === 0) {
+    if (!room.players.some((player) => player.connected)) {
       socket.emit("error", { message: "At least one player must join first." });
       return;
     }
@@ -229,11 +338,15 @@ export function registerSocketHandlers(
         },
         { roomCode: room.code },
       );
+      // The room may have closed while we waited on the AI.
+      const stateNow: string = room.state; // can change during the await
+      if (getRoomByCode(room.code) !== room || stateNow !== "generating") return;
       setRoomQuestions(room, questions);
       startCurrentQuestion(io, room);
       emitRoom(io, room.code);
     } catch (error) {
       console.error("[start_game] Question generation failed:", error);
+      if (getRoomByCode(room.code) !== room) return;
       setRoomState(room, "lobby");
       emitRoom(io, room.code);
       io.to(room.code).emit("generation_error", {
@@ -245,8 +358,8 @@ export function registerSocketHandlers(
 
   socket.on("submit_answer", (payload, acknowledge) => {
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
-    const room = getRoomForPlayer(socket.id);
-    if (!room || !isPlayerInRoom(room, socket.id)) {
+    const ctx = current();
+    if (!ctx || !isPlayerInRoom(ctx.room, ctx.playerId)) {
       reply({
         accepted: false,
         message: "You are no longer in this game.",
@@ -254,6 +367,7 @@ export function registerSocketHandlers(
       });
       return;
     }
+    const { room, playerId } = ctx;
     const parsed = SubmitAnswerSchema.safeParse(payload);
     if (!parsed.success) {
       reply({
@@ -274,7 +388,7 @@ export function registerSocketHandlers(
       });
       return;
     }
-    const existing = room.answers[String(room.currentQuestion)]?.[socket.id];
+    const existing = room.answers[String(room.currentQuestion)]?.[playerId];
     if (existing) {
       reply({ accepted: true, choice: existing.choice });
       return;
@@ -302,26 +416,26 @@ export function registerSocketHandlers(
       });
       return;
     }
-    recordAnswer(room, room.currentQuestion, socket.id, {
+    recordAnswer(room, room.currentQuestion, playerId, {
       choice: parsed.data.choice,
       timeMs: parsed.data.timeMs,
     });
     reply({ accepted: true, choice: parsed.data.choice });
-    if (allPlayersAnswered(room)) revealCurrentQuestion(room);
+    revealIfEveryoneAnswered(room);
     emitRoom(io, room.code);
   });
 
   socket.on("reveal_answer", () => {
-    const room = getRoomForPlayer(socket.id);
-    if (!room || room.hostId !== socket.id) return;
-    if (room.state !== "playing") return;
-    revealCurrentQuestion(room);
-    emitRoom(io, room.code);
+    const ctx = asHost();
+    if (!ctx || ctx.room.state !== "playing") return;
+    revealCurrentQuestion(ctx.room);
+    emitRoom(io, ctx.room.code);
   });
 
   socket.on("next_question", () => {
-    const room = getRoomForPlayer(socket.id);
-    if (!room || room.hostId !== socket.id) return;
+    const ctx = asHost();
+    if (!ctx) return;
+    const { room } = ctx;
     if (room.state !== "revealing") return;
     if (room.currentQuestion + 1 >= room.questions.length) {
       setRoomState(room, "results");
@@ -333,33 +447,37 @@ export function registerSocketHandlers(
   });
 
   socket.on("start_question", () => {
-    const room = getRoomForPlayer(socket.id);
-    if (!room || room.hostId !== socket.id) return;
-    if (room.state !== "ready") return;
-    startCurrentQuestion(io, room);
-    emitRoom(io, room.code);
+    const ctx = asHost();
+    if (!ctx || ctx.room.state !== "ready") return;
+    startCurrentQuestion(io, ctx.room);
+    emitRoom(io, ctx.room.code);
   });
 
   socket.on("disconnect", () => {
-    const activeRoom = getRoomForPlayer(socket.id);
-    const roomCode = activeRoom?.code;
-    const wasHost = activeRoom?.hostId === socket.id;
-    const room = removePlayer(socket.id);
-
-    if (wasHost && roomCode) {
-      io.to(roomCode).emit("error", {
-        message: "Host disconnected. Room closed.",
-      });
-      io.in(roomCode).socketsLeave(roomCode);
-      clearTimer(roomCode);
-      return;
-    }
-
-    if (!room && roomCode) {
-      clearTimer(roomCode);
-      return;
-    }
+    // Only matters if this was the player's current connection.
+    const playerId = unbindSocket(socket.id);
+    if (!playerId) return;
+    const room = getRoomForPlayer(playerId);
     if (!room) return;
+
+    // Keep their seat and score; drop them only if they stay away.
+    setPlayerConnected(room, playerId, false);
+    const isHost = room.hostId === playerId;
+    if (!isHost) revealIfEveryoneAnswered(room);
     emitRoom(io, room.code);
+
+    scheduleGrace(playerId, isHost ? HOST_GRACE_MS : PLAYER_GRACE_MS, () => {
+      const stillRoom = getRoomForPlayer(playerId);
+      if (!stillRoom) return;
+      if (isHost) {
+        closeRoom(io, stillRoom.code, "The host left. Room closed.");
+        return;
+      }
+      const remaining = removePlayer(playerId);
+      if (remaining) {
+        revealIfEveryoneAnswered(remaining);
+        emitRoom(io, remaining.code);
+      }
+    });
   });
 }
