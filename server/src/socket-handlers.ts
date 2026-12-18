@@ -21,6 +21,8 @@ import {
   isPlayerInRoom,
   isRoomCode,
   issueToken,
+  markConnected,
+  markDisconnected,
   loadQuestions,
   newPlayerId,
   newRoomDoc,
@@ -34,7 +36,6 @@ import {
   revealCurrentQuestion,
   revealIfEveryoneAnswered,
   roomCodeFromToken,
-  setConnected,
   setPlayerInterests,
   startCurrentQuestion,
   startGenerating,
@@ -167,7 +168,18 @@ export function registerSocketHandlers(
 
   const fail = (message: string) => socket.emit("error", { message });
 
-  socket.on("create_room", async (payload) => {
+  // Handle this socket's events one at a time, in arrival order. After a reconnect
+  // the phone sends rejoin_room and then anything it queued while offline (say, an
+  // answer); the answer must not be looked at before the rejoin has finished.
+  let queue: Promise<unknown> = Promise.resolve();
+  const on = ((event: string, handler: (...args: any[]) => unknown) =>
+    socket.on(event as any, (...args: any[]) => {
+      queue = queue
+        .then(() => handler(...args))
+        .catch((error) => console.error(`[${event}]`, error));
+    })) as TriviaSocket["on"];
+
+  on("create_room", async (payload) => {
     const parsed = CreateRoomSchema.safeParse(payload);
     if (!parsed.success) return fail("Invalid host details.");
     const pin = await checkHostPin(store, parsed.data.pin, address);
@@ -185,7 +197,7 @@ export function registerSocketHandlers(
     fail("Could not create a room. Please try again.");
   });
 
-  socket.on("join_room", async (payload) => {
+  on("join_room", async (payload) => {
     const parsed = JoinRoomSchema.safeParse(payload);
     if (!parsed.success) return fail("Invalid room code or name.");
     const code = parsed.data.code.toUpperCase();
@@ -218,17 +230,17 @@ export function registerSocketHandlers(
     publish(io, code, result);
   });
 
-  socket.on("rejoin_room", async (payload) => {
+  on("rejoin_room", async (payload) => {
     const parsed = RejoinRoomSchema.safeParse(payload);
     const token = parsed.success ? parsed.data.sessionToken : "";
     const code = roomCodeFromToken(token);
     const result = code
-      ? await change(store, code, (room, { now }) => {
+      ? await change(store, code, (room) => {
           const playerId = playerForToken(room, token);
           if (!playerId || !isMember(room, playerId)) return null;
           const previousSocket = room.sockets[playerId];
           room.sockets[playerId] = socket.id;
-          setConnected(room, playerId, true, now);
+          markConnected(room, playerId);
           return { playerId, previousSocket };
         })
       : null;
@@ -248,9 +260,9 @@ export function registerSocketHandlers(
     publish(io, code, result);
   });
 
-  socket.on("leave_room", () => leaveCurrentRoom());
+  on("leave_room", () => leaveCurrentRoom());
 
-  socket.on("update_settings", async (payload) => {
+  on("update_settings", async (payload) => {
     const parsed = UpdateSettingsSchema.safeParse(payload);
     if (!parsed.success) return fail("Invalid settings.");
     await act(
@@ -263,7 +275,7 @@ export function registerSocketHandlers(
     );
   });
 
-  socket.on("collect_interests", async () => {
+  on("collect_interests", async () => {
     await act(
       (room) => {
         if (room.state === "results") resetForNewRound(room);
@@ -275,7 +287,7 @@ export function registerSocketHandlers(
     );
   });
 
-  socket.on("submit_interests", async (payload) => {
+  on("submit_interests", async (payload) => {
     const parsed = SubmitInterestsSchema.safeParse(payload);
     if (!parsed.success) return fail("Invalid interests.");
     const outcome = await act((room, playerId) => {
@@ -285,7 +297,7 @@ export function registerSocketHandlers(
     if (outcome === "not player") fail("Only players can submit interests.");
   });
 
-  socket.on("start_game", async () => {
+  on("start_game", async () => {
     const { roomCode } = socket.data;
     if (!roomCode) return;
     const limit = await canStartGame(store);
@@ -347,7 +359,7 @@ export function registerSocketHandlers(
     }
   });
 
-  socket.on("submit_answer", async (payload, acknowledge) => {
+  on("submit_answer", async (payload, acknowledge) => {
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
     const gone: AnswerAcknowledgment = {
       accepted: false,
@@ -379,7 +391,7 @@ export function registerSocketHandlers(
     reply(outcome === NOT_MEMBER ? gone : outcome);
   });
 
-  socket.on("reveal_answer", async () => {
+  on("reveal_answer", async () => {
     await act(
       (room) => {
         if (room.state === "playing") revealCurrentQuestion(room);
@@ -388,7 +400,7 @@ export function registerSocketHandlers(
     );
   });
 
-  socket.on("next_question", async () => {
+  on("next_question", async () => {
     await act(
       (room, _playerId, { now }) => {
         if (room.state !== "revealing") return;
@@ -403,7 +415,7 @@ export function registerSocketHandlers(
     );
   });
 
-  socket.on("start_question", async () => {
+  on("start_question", async () => {
     await act(
       (room, _playerId, { now }) => {
         if (room.state === "ready") startCurrentQuestion(room, now);
@@ -412,12 +424,12 @@ export function registerSocketHandlers(
     );
   });
 
-  socket.on("disconnect", async () => {
-    // Keep their seat and score; the room's grace deadline drops them if they stay away.
+  on("disconnect", async () => {
+    // Keep their seat and score. They show as offline only if they aren't back
+    // within a few seconds, and are dropped after the grace period.
     await act((room, playerId, { now }) => {
       delete room.sockets[playerId];
-      setConnected(room, playerId, false, now);
-      if (room.hostId !== playerId) revealIfEveryoneAnswered(room);
+      markDisconnected(room, playerId, now);
     });
   });
 }

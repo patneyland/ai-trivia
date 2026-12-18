@@ -37,19 +37,21 @@ would end up on copies that don't know about each other.
 
 ## Still to do
 
-1. Create a Neon project for trivia; enable nothing extra.
-2. Create the Vercel project from `patneyland/ai-trivia` and set its variables:
-   `DATABASE_URL` (Neon's **direct** address, not `-pooler`: the adapter holds a
-   LISTEN connection), `OPENROUTER_API_KEY`, `HOST_PIN`.
+1. Create a Neon project for trivia in the Neyland Solutions Neon org; enable nothing extra.
+2. Vercel project `ai-trivia` (team `neyland-solutions`) exists and deploys `main`.
+   `HOST_PIN` is set. Still to set: `DATABASE_URL` (Neon's **direct** address, not
+   `-pooler`: the adapter holds a LISTEN connection) and `OPENROUTER_API_KEY`.
 3. Deploy a preview and play a real game on two phones plus a laptop.
 4. Move `trivia.neylandsolutions.com` from Railway to Vercel.
-5. Delete the Railway `trivia` project, then `Dockerfile` and `railway.toml`.
+5. Delete the Railway `trivia` project. (`Dockerfile` and `railway.toml` are already gone: Railway builds with Railpack, and they made Vercel misdetect the project.)
 
 ## Limits to know about
 
-- On Vercel's Hobby plan a WebSocket closes after 5 minutes. Phones reconnect and
-  rejoin on their own (the reconnect work), so a game carries on; expect a brief
-  "Reconnecting..." blip.
+- Vercel closes a WebSocket at the function's max duration: 30 minutes here
+  (`maxDuration` 1800, Pro). Phones reconnect and rejoin on their own.
+- Drops are smoothed over: a player shows offline only after 5 s (`BLIP_MS`), each
+  socket's events run in order so an answer sent right after a rejoin is kept
+  (`tests/blip-flow.cjs`), and the phone's banner waits 3 s.
 - A copy that has just started needs a moment to subscribe to Postgres; a broadcast
   in that moment can be missed. The next update carries the whole room, so phones
   catch up.

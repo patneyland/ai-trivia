@@ -11,6 +11,12 @@ export type RoomDoc = Room & {
   sockets: Record<string, string>;
   /** player id -> when an offline player (or host) is dropped, epoch ms */
   awayUntil: Record<string, number>;
+  /**
+   * player id -> when a dropped connection starts to count as offline. Until then
+   * the player still counts as here, so a phone that reconnects within a few
+   * seconds (Vercel recycling a connection, a network blip) changes nothing.
+   */
+  blipUntil: Record<string, number>;
   /** sha256 of a session secret -> player id */
   tokens: Record<string, string>;
   /** set while the AI is making questions */
@@ -21,6 +27,8 @@ export type RoomDoc = Room & {
 export const PLAYER_GRACE_MS = Number(process.env.PLAYER_GRACE_MS) || 2 * 60_000;
 export const HOST_GRACE_MS = Number(process.env.HOST_GRACE_MS) || 5 * 60_000;
 /** A generation that hasn't reported back by now has died with its server copy. */
+/** How long a dropped connection may take to come back before anyone sees it. */
+export const BLIP_MS = Number(process.env.BLIP_MS) || 5_000;
 export const GENERATION_TIMEOUT_MS =
   Number(process.env.GENERATION_TIMEOUT_MS) || 4 * 60_000;
 
@@ -60,6 +68,7 @@ export function newRoomDoc(code: string, hostId: string, socketId: string): Room
     answers: {},
     sockets: { [hostId]: socketId },
     awayUntil: {},
+    blipUntil: {},
     tokens: {},
     generationId: "",
     generatingSince: 0,
@@ -119,6 +128,7 @@ export function addPlayer(room: RoomDoc, playerId: string, name: string, socketI
 function forget(room: RoomDoc, playerId: string) {
   delete room.sockets[playerId];
   delete room.awayUntil[playerId];
+  delete room.blipUntil[playerId];
   for (const [hash, owner] of Object.entries(room.tokens)) {
     if (owner === playerId) delete room.tokens[hash];
   }
@@ -133,11 +143,24 @@ export function removePlayer(room: RoomDoc, playerId: string): "closed" | "remov
   return "removed";
 }
 
-export function setConnected(room: RoomDoc, playerId: string, connected: boolean, now: number) {
-  if (connected) delete room.awayUntil[playerId];
-  else
-    room.awayUntil[playerId] =
-      now + (room.hostId === playerId ? HOST_GRACE_MS : PLAYER_GRACE_MS);
+/** A player's connection came back. */
+export function markConnected(room: RoomDoc, playerId: string) {
+  delete room.awayUntil[playerId];
+  delete room.blipUntil[playerId];
+  setConnectedFlag(room, playerId, true);
+}
+
+/**
+ * A player's connection dropped. They still count as here for BLIP_MS (see
+ * blipUntil), and are removed for good after the grace period.
+ */
+export function markDisconnected(room: RoomDoc, playerId: string, now: number) {
+  room.blipUntil[playerId] = now + BLIP_MS;
+  room.awayUntil[playerId] =
+    now + (room.hostId === playerId ? HOST_GRACE_MS : PLAYER_GRACE_MS);
+}
+
+function setConnectedFlag(room: RoomDoc, playerId: string, connected: boolean) {
   if (room.hostId === playerId) {
     room.hostConnected = connected;
     return;
@@ -299,6 +322,14 @@ export type DeadlineResult = {
 
 export function applyDeadlines(room: RoomDoc, now: number): DeadlineResult {
   const result: DeadlineResult = { changed: false };
+  room.blipUntil ??= {};
+  for (const [playerId, until] of Object.entries(room.blipUntil)) {
+    if (until > now) continue;
+    delete room.blipUntil[playerId];
+    setConnectedFlag(room, playerId, false);
+    if (room.hostId !== playerId) revealIfEveryoneAnswered(room);
+    result.changed = true;
+  }
   for (const [playerId, until] of Object.entries(room.awayUntil)) {
     if (until > now) continue;
     result.changed = true;
@@ -320,7 +351,7 @@ export function applyDeadlines(room: RoomDoc, now: number): DeadlineResult {
 
 /** The next moment applyDeadlines would change something, or null. */
 export function nextDue(room: RoomDoc): number | null {
-  const times = Object.values(room.awayUntil);
+  const times = [...Object.values(room.awayUntil), ...Object.values(room.blipUntil ?? {})];
   if (room.state === "playing") times.push(questionDeadline(room));
   if (room.state === "generating") times.push(room.generatingSince + GENERATION_TIMEOUT_MS);
   return times.length ? Math.min(...times) : null;
@@ -332,6 +363,7 @@ export function publicRoom(room: RoomDoc): Room {
   const {
     sockets: _sockets,
     awayUntil: _away,
+    blipUntil: _blip,
     tokens: _tokens,
     generationId: _generationId,
     generatingSince: _since,

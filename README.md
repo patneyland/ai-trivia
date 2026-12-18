@@ -97,7 +97,7 @@ Scoring is speed-based: a correct answer earns up to 1000 points scaled down by 
 | Backend | Node 20, Express 4 |
 | AI | OpenRouter (plain `fetch`), default model `deepseek/deepseek-v4.1-flash`, `web` plugin |
 | Validation | Zod 3 (shared schemas) |
-| Build / deploy | npm workspaces, multi-stage Docker, Railway |
+| Build / deploy | npm workspaces, Vercel (Railway until the domain moves) |
 
 ## Run it locally
 
@@ -141,12 +141,13 @@ Variables:
 | `MAX_GAMES_PER_HOUR` | no (20) | Cap on games started across the server per rolling hour |
 | `MAX_ACTIVE_GENERATIONS` | no (3) | Cap on games being generated at the same time |
 
-The `Dockerfile` and `railway.toml` serve the current Railway deploy and go away once
-the domain moves.
+Until the domain moves, Railway still runs the same code from `main` (Railpack,
+`npm run dev`), with rooms in memory.
 
 ## Known limitations
 
-- **WebSockets on Vercel Hobby close after 5 minutes.** Phones reconnect and rejoin on their own, so a game carries on with a brief "Reconnecting..." blip.
+- **Vercel closes each WebSocket after 30 minutes** (Pro, `maxDuration` 1800). Phones reconnect and rejoin on their own in about a second.
+- **Short drops are hidden.** A player who drops is shown offline only after 5 seconds (`BLIP_MS`), and the phone's own "Reconnecting..." banner waits 3 seconds. Answers sent right behind a rejoin are kept.
 - **Rooms expire.** A room nobody touches for 12 hours is deleted.
 - **No accounts.** No saved history beyond the current room.
 

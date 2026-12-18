@@ -84,6 +84,17 @@ export function Room() {
   const [playerId, setPlayerId] = useState("");
   const [expired, setExpired] = useState(sessionExpired);
   const [online, setOnline] = useState(socket.connected);
+  // Connections get recycled now and then (Vercel closes long-lived ones); the phone
+  // is back within a second. Only say "Reconnecting" if it takes a few seconds.
+  const [showOffline, setShowOffline] = useState(false);
+  useEffect(() => {
+    if (online) {
+      setShowOffline(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowOffline(true), 3000);
+    return () => clearTimeout(timer);
+  }, [online]);
   const [progress, setProgress] = useState({ message: "", percent: 0 });
   const [error, setError] = useState("");
   const [interests, setInterests] = useState([""]);
@@ -411,7 +422,7 @@ export function Room() {
           </div>
         </div>
 
-        {!online && (
+        {showOffline && (
           <div
             role="status"
             className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"

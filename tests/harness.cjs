@@ -3,6 +3,7 @@
 // (then the Postgres adapter is used too, exactly as on Vercel).
 // Require this after stubbing pipeline.generateQuestions and setting any env overrides.
 process.env.TICK_MS = process.env.TICK_MS || "50";
+process.env.BLIP_MS = process.env.BLIP_MS || "100";
 if (process.env.TRIVIA_TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TRIVIA_TEST_DATABASE_URL;
 } else {
