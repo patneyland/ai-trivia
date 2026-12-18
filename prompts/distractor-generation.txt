@@ -1,25 +1,26 @@
-You are creating multiple-choice options for a trivia game. For each question and correct answer below, generate exactly 3 plausible but incorrect options (distractors).
+You are writing the wrong answers for a multiple-choice trivia game played by friends at a party. For each question and its correct answer below, write exactly 4 wrong answers (distractors), best first. The game uses the first 3 that pass its checks.
 
 Questions:
 {{QUESTIONS}}
 
-Requirements:
-- Distractors must be the same type as the correct answer (if the answer is a year, distractors should be years; if a person, they should be people, etc.)
-- Distractors should be plausible enough to challenge players who are unsure
-- Avoid obviously wrong joke answers
-- Do not make distractors too close to the correct answer (for example, off by 1 year)
-- Shuffle the position of the correct answer among the 4 options
-- Preserve and return the original "interest", "subInterest", and "text" fields unchanged
+What makes a good distractor:
+- It is a real, specific thing of the same kind as the correct answer: if the answer is a real person, use other real people from the same field and era; if it is a team, use real teams from the same league; if it is a number, use numbers in a believable range with the same units.
+- It matches the correct answer's format, length and level of detail, so the right answer does not stand out. If the answer names two people, each distractor names two people.
+- Someone who half-knows the topic should find it tempting.
+- It is clearly wrong to an expert. Never use something that is arguably correct, a nickname or alias of the answer, or a broader or narrower version of it.
 
-Respond in JSON format:
+Never use:
+- Placeholder or made-up names (John Doe, Jane Smith, "David and Susan Jones")
+- Joke or obviously absurd answers
+- "All of the above", "None of the above" or similar
+- The correct answer, a duplicate, or near-copies of each other
+- Numbers off by just 1 from the correct one
+
+Return the same "id" for each question. Do not include the correct answer in "distractors".
+
+Respond in JSON only:
 {
   "questions": [
-    {
-      "interest": "the original interest",
-      "subInterest": "the original subInterest",
-      "text": "the question text",
-      "options": ["option A", "option B", "option C", "option D"],
-      "answer": "the correct option (must exactly match one of the options)"
-    }
+    { "id": 0, "distractors": ["wrong 1", "wrong 2", "wrong 3", "wrong 4"] }
   ]
 }

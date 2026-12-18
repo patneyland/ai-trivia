@@ -37,11 +37,8 @@ const QuestionFormulationSchema = z.object({
 const DistractorSchema = z.object({
   questions: z.array(
     z.object({
-      interest: z.string().optional(),
-      subInterest: z.string().optional(),
-      text: z.string(),
-      options: z.array(z.string()).length(4),
-      answer: z.string(),
+      id: z.coerce.number().int(),
+      distractors: z.array(z.string()),
     })
   ),
 });
@@ -86,6 +83,53 @@ function extractJson(text: string): string {
     throw new Error("No JSON object found in model response.");
   }
   return text.slice(first, last + 1);
+}
+
+function normalizeOption(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/^(the|a|an)\s+/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+// Fisher-Yates: the model always put the answer first, so the server places it.
+function shuffle<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// Same words in any order ("Yoder v. Wisconsin" vs "Wisconsin v. Yoder").
+function wordSetKey(value: string): string {
+  return value
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w && !["the", "a", "an", "and", "of", "v", "vs"].includes(w))
+    .sort()
+    .join(" ");
+}
+
+// Answer + 3 distinct wrong options, or null if the model's distractors can't be trusted.
+function buildOptions(answer: string, distractors: string[]): string[] | null {
+  const cleanAnswer = answer.trim();
+  const seen = new Set([normalizeOption(cleanAnswer)]);
+  const seenWords = new Set([wordSetKey(cleanAnswer)]);
+  const picked: string[] = [];
+  for (const raw of distractors) {
+    const option = raw.trim();
+    const key = normalizeOption(option);
+    const words = wordSetKey(option);
+    if (!option || !key || seen.has(key) || (words && seenWords.has(words))) continue;
+    seen.add(key);
+    seenWords.add(words);
+    picked.push(option);
+    if (picked.length === 3) break;
+  }
+  if (!cleanAnswer || picked.length < 3) return null;
+  return shuffle([cleanAnswer, ...picked]);
 }
 
 function roundUsd(value: number): number {
@@ -272,7 +316,11 @@ export async function generateQuestions(
   });
 
   const distractorPrompt = interpolate(PROMPTS.distractorGeneration, {
-    QUESTIONS: JSON.stringify(normalizedQuestions, null, 2),
+    QUESTIONS: JSON.stringify(
+      normalizedQuestions.map((q, id) => ({ id, text: q.text, answer: q.answer })),
+      null,
+      2
+    ),
   });
   const distractorResponse = await callModel(distractorPrompt, {
     stage: "distractor_generation",
@@ -283,19 +331,20 @@ export async function generateQuestions(
   const distractorJson = DistractorSchema.parse(
     JSON.parse(extractJson(distractorResponse.text))
   );
-  const finalizedQuestions = distractorJson.questions.map((question, index) => ({
-    interest: normalizeTopicValue(
-      question.interest,
-      normalizedQuestions[index]?.interest ?? "General"
-    ),
-    subInterest: normalizeTopicValue(
-      question.subInterest,
-      normalizedQuestions[index]?.subInterest ?? "General"
-    ),
-    text: question.text,
-    options: question.options,
-    answer: question.answer,
-  }));
+  // Join by id, keep text and answer from the question stage, build options in code.
+  const distractorsById = new Map(distractorJson.questions.map((q) => [q.id, q.distractors]));
+  const finalizedQuestions: Question[] = [];
+  normalizedQuestions.forEach((question, id) => {
+    const options = buildOptions(question.answer, distractorsById.get(id) ?? []);
+    if (!options) {
+      structuredLog(
+        { event: "question_dropped", roomCode, runId, reason: "bad_distractors", text: question.text },
+        "error"
+      );
+      return;
+    }
+    finalizedQuestions.push({ ...question, answer: question.answer.trim(), options });
+  });
 
   onProgress?.({
     stage: "complete",
