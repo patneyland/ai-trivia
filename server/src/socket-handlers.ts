@@ -45,6 +45,14 @@ import {
   updateSettings,
 } from "./room-manager";
 import { generateQuestions } from "./ai/pipeline";
+import {
+  MAX_QUESTIONS,
+  checkHostPin,
+  clampQuestionCount,
+  clientAddress,
+  pinRequired,
+  reserveGeneration,
+} from "./limits";
 
 type TriviaServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type TriviaSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -169,6 +177,12 @@ function sendJoined(socket: TriviaSocket, room: LiveRoom, playerId: string) {
 }
 
 export function registerSocketHandlers(io: TriviaServer, socket: TriviaSocket) {
+  socket.emit("server_config", {
+    pinRequired: pinRequired(),
+    maxQuestions: MAX_QUESTIONS,
+  });
+  const address = clientAddress(socket.handshake.headers, socket.handshake.address);
+
   /** The room and stable player id behind this socket, if any. */
   const current = () => {
     const playerId = getPlayerIdForSocket(socket.id);
@@ -188,11 +202,18 @@ export function registerSocketHandlers(io: TriviaServer, socket: TriviaSocket) {
       socket.emit("error", { message: "Invalid host details." });
       return;
     }
+    const pin = checkHostPin(parsed.data.pin, address);
+    if (!pin.ok) {
+      socket.emit("error", { message: pin.message });
+      return;
+    }
     leaveCurrentRoom(io, socket);
     const playerId = newPlayerId();
     const room = createRoom(playerId);
     if (parsed.data.questionCount !== undefined)
-      updateSettings(room, { questionCount: parsed.data.questionCount });
+      updateSettings(room, {
+        questionCount: clampQuestionCount(parsed.data.questionCount),
+      });
     bindSocket(socket.id, playerId);
     socket.join(room.code);
     sendJoined(socket, room, playerId);
@@ -279,7 +300,10 @@ export function registerSocketHandlers(io: TriviaServer, socket: TriviaSocket) {
     }
     const ctx = asHost();
     if (!ctx) return;
-    updateSettings(ctx.room, parsed.data);
+    updateSettings(ctx.room, {
+      ...parsed.data,
+      questionCount: clampQuestionCount(parsed.data.questionCount),
+    });
     emitRoom(io, ctx.room.code);
   });
 
@@ -325,6 +349,11 @@ export function registerSocketHandlers(io: TriviaServer, socket: TriviaSocket) {
       socket.emit("error", { message: "All players must submit interests." });
       return;
     }
+    const slot = reserveGeneration();
+    if (!slot.ok) {
+      socket.emit("error", { message: slot.message });
+      return;
+    }
     setRoomState(room, "generating");
     emitRoom(io, room.code);
 
@@ -353,6 +382,8 @@ export function registerSocketHandlers(io: TriviaServer, socket: TriviaSocket) {
         message: "Failed to generate questions.",
         details: error instanceof Error ? error.message : "Unknown error",
       });
+    } finally {
+      slot.release();
     }
   });
 

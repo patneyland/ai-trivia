@@ -1,18 +1,35 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { socket } from "../lib/socket";
+import type { ServerConfig } from "@trivia/shared";
+import {
+  getSavedHostPin,
+  saveHostPin,
+  serverConfig,
+  socket,
+} from "../lib/socket";
 
 export function CreateRoom() {
   const [, navigate] = useLocation();
   const [questionCount, setQuestionCount] = useState("10");
   const [changingCount, setChangingCount] = useState(false);
   const [error, setError] = useState("");
+  const [config, setConfig] = useState<ServerConfig | null>(serverConfig);
+  const [pin, setPin] = useState(getSavedHostPin);
+  const maxQuestions = config?.maxQuestions ?? 50;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const pinRef = useRef("");
+  useEffect(() => {
+    socket.on("server_config", setConfig);
+    return () => {
+      socket.off("server_config", setConfig);
+    };
+  }, []);
   useEffect(() => {
     const joined = ({ room }: { room: { code: string } }) => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
+      if (pinRef.current) saveHostPin(pinRef.current);
       navigate(`/room/${room.code}`);
     };
     const failed = ({ message }: { message: string }) => {
@@ -20,6 +37,7 @@ export function CreateRoom() {
       pendingRef.current = false;
       setPending(false);
       setError(message);
+      if (/PIN/.test(message)) saveHostPin("");
     };
     const disconnected = () =>
       failed({ message: "Connection lost. Please try again when connected." });
@@ -38,8 +56,13 @@ export function CreateRoom() {
     event.preventDefault();
     if (pendingRef.current) return;
     const count = Number(questionCount);
-    if (!Number.isInteger(count) || count < 5 || count > 50) {
-      setError("Choose between 5 and 50 questions.");
+    if (!Number.isInteger(count) || count < 5 || count > maxQuestions) {
+      setError(`Choose between 5 and ${maxQuestions} questions.`);
+      return;
+    }
+    const trimmedPin = pin.trim();
+    if (config?.pinRequired && !trimmedPin) {
+      setError("Enter the host PIN.");
       return;
     }
     if (!socket.connected) {
@@ -49,7 +72,11 @@ export function CreateRoom() {
     setError("");
     pendingRef.current = true;
     setPending(true);
-    socket.emit("create_room", { questionCount: count });
+    pinRef.current = config?.pinRequired ? trimmedPin : "";
+    socket.emit("create_room", {
+      questionCount: count,
+      ...(config?.pinRequired ? { pin: trimmedPin } : {}),
+    });
   }
   return (
     <main className="setup-page">
@@ -84,7 +111,7 @@ export function CreateRoom() {
                 type="number"
                 inputMode="numeric"
                 min={5}
-                max={50}
+                max={maxQuestions}
                 value={questionCount}
                 disabled={pending}
                 onChange={(e) => setQuestionCount(e.target.value)}
@@ -92,8 +119,25 @@ export function CreateRoom() {
                 aria-describedby="count-help"
               />
               <p id="count-help" className="text-sm text-gray-600">
-                Between 5 and 50.
+                Between 5 and {maxQuestions}.
               </p>
+            </div>
+          )}
+          {config?.pinRequired && (
+            <div className="space-y-2">
+              <label htmlFor="hostPin" className="block text-sm font-medium">
+                Host PIN
+              </label>
+              <input
+                id="hostPin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                value={pin}
+                disabled={pending}
+                onChange={(e) => setPin(e.target.value)}
+                className="field"
+              />
             </div>
           )}
           {error && (

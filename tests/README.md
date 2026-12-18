@@ -35,3 +35,7 @@ join a game at the Vite URL using separate tabs. The fixture supplies the chosen
 number of simple questions; the interest `Generation failure` simulates a failed
 generation. Stop the fixture server after testing. Production code has no fixture
 mode or test endpoint.
+
+## Limits test
+
+`tests/limits-flow.cjs` sets `HOST_PIN`, `MAX_QUESTIONS`, `MAX_GAMES_PER_HOUR` and `MAX_ACTIVE_GENERATIONS` to small values and checks: the PIN prompt config, missing/wrong/right PIN, the question cap, one generation at a time, the hourly cap, the lockout after five wrong PINs, and that players join without a PIN.

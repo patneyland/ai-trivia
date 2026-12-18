@@ -28,14 +28,22 @@ export type ServerToClientEvents = {
   generation_progress: (payload: GenerationProgress) => void;
   generation_error: (payload: { message: string; details?: string }) => void;
   error: (payload: { message: string }) => void;
+  // Sent on every connect so the host screen knows whether to ask for a PIN.
+  server_config: (payload: ServerConfig) => void;
 };
+
+export type ServerConfig = { pinRequired: boolean; maxQuestions: number };
 
 export type AnswerAcknowledgment =
   | { accepted: true; choice: string }
   | { accepted: false; message: string; canRetry: boolean };
 
 export type ClientToServerEvents = {
-  create_room: (payload: { hostName?: string; questionCount?: number }) => void;
+  create_room: (payload: {
+    hostName?: string;
+    questionCount?: number;
+    pin?: string;
+  }) => void;
   join_room: (payload: { code: string; playerName: string }) => void;
   rejoin_room: (payload: { sessionToken: string }) => void;
   leave_room: () => void;

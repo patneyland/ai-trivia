@@ -54,6 +54,8 @@ export const RoomSchema = z.object({
 export const CreateRoomSchema = z.object({
   hostName: z.string().min(1).max(24).optional(),
   questionCount: z.number().int().min(5).max(50).optional(),
+  // Only checked when the server sets HOST_PIN.
+  pin: z.string().max(64).optional(),
 });
 
 export const RejoinRoomSchema = z.object({

@@ -123,7 +123,19 @@ To open the QR-join flow from a phone on the same network, point the phone at th
 
 The repo ships a multi-stage `Dockerfile`: stage one installs the workspaces and builds shared, server, then client; stage two copies only the built artifacts and production dependencies. `railway.toml` points Railway at that Dockerfile and sets a `/health` healthcheck with an on-failure restart policy.
 
-In production (`NODE_ENV=production`) the server serves the built client from `client/dist` and falls back to `index.html`, so a single service hosts both the API and the front end. Railway provides `PORT` at runtime.
+The Dockerfile sets `NODE_ENV=production`, so the server serves the built client from `client/dist` and falls back to `index.html`; one service hosts both the API and the front end. Railway provides `PORT` at runtime.
+
+Railway deploys `main` through its GitHub integration (connect the repo to the service once in the Railway dashboard). The GitHub Actions workflow in `.github/workflows/ci.yml` only builds and runs the tests.
+
+Set these variables on the Railway service:
+
+| Variable | Needed | What it does |
+|---|---|---|
+| `OPENROUTER_API_KEY` | yes | AI calls |
+| `HOST_PIN` | yes, on any public URL | Only people with the PIN can create a game. Players never need it. Five wrong tries locks that address out for 10 minutes. |
+| `MAX_QUESTIONS` | no (20) | Cap on questions per game |
+| `MAX_GAMES_PER_HOUR` | no (20) | Cap on games started across the server per rolling hour |
+| `MAX_ACTIVE_GENERATIONS` | no (3) | Cap on games being generated at the same time |
 
 ## Known limitations
 

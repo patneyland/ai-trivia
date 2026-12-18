@@ -25,6 +25,9 @@ FROM node:20-alpine AS production
 
 WORKDIR /app
 
+# Without this the server skips serving the built client and every page 404s.
+ENV NODE_ENV=production
+
 # Copy built artifacts
 COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/server/package.json ./server/

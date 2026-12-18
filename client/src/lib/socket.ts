@@ -3,6 +3,7 @@ import type {
   ClientToServerEvents,
   ServerToClientEvents,
   RoomJoinedPayload,
+  ServerConfig,
 } from "@trivia/shared";
 
 const url =
@@ -12,6 +13,32 @@ const url =
 export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(url, {
   autoConnect: true,
 });
+
+/** Latest server_config, so the host screen knows whether to ask for a PIN. */
+export let serverConfig: ServerConfig | null = null;
+socket.on("server_config", (config) => {
+  serverConfig = config;
+});
+
+const HOST_PIN_KEY = "trivia-host-pin";
+
+/** The host PIN that last worked on this device, so the host types it once. */
+export function getSavedHostPin(): string {
+  try {
+    return localStorage.getItem(HOST_PIN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveHostPin(pin: string) {
+  try {
+    if (pin) localStorage.setItem(HOST_PIN_KEY, pin);
+    else localStorage.removeItem(HOST_PIN_KEY);
+  } catch {
+    // private mode: the host just types it again next time
+  }
+}
 
 /** Cached room_joined payload so late-mounting components can read it. */
 export let pendingJoin: RoomJoinedPayload | null = null;
