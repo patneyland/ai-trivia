@@ -1,0 +1,224 @@
+import type { Pool, PoolClient } from "pg";
+import { nextDue, type RoomDoc } from "./game";
+
+// Where rooms live. Memory for tests and a single local server; Postgres (Neon) when
+// DATABASE_URL is set, so any server copy on Vercel can serve any room.
+
+export type RoomControl = { remove: () => void };
+
+export interface Store {
+  /** Insert a new room. False if the code is taken. */
+  insertRoom(room: RoomDoc): Promise<boolean>;
+  getRoom(code: string): Promise<RoomDoc | null>;
+  /**
+   * Lock the room, run fn on it, save it (or delete it if fn called remove()).
+   * fn gets null when there is no such room. Rooms are locked one at a time, so two
+   * server copies never change the same room at once.
+   */
+  withRoom<T>(code: string, fn: (room: RoomDoc | null, control: RoomControl) => T): Promise<T>;
+  /** Of these rooms, the ones with a deadline at or before now. */
+  dueRooms(codes: string[], now: number): Promise<string[]>;
+  /** Rooms that started generating after this time and haven't finished. */
+  countGenerating(since: number): Promise<number>;
+  addEvent(kind: string, key: string, at: number): Promise<void>;
+  countEvents(kind: string, key: string, since: number): Promise<number>;
+  clearEvents(kind: string, key: string): Promise<void>;
+}
+
+const clone = <T>(value: T): T => structuredClone(value);
+
+export class MemoryStore implements Store {
+  private rooms = new Map<string, RoomDoc>();
+  private locks = new Map<string, Promise<unknown>>();
+  private events: { kind: string; key: string; at: number }[] = [];
+
+  async insertRoom(room: RoomDoc) {
+    if (this.rooms.has(room.code)) return false;
+    this.rooms.set(room.code, clone(room));
+    return true;
+  }
+
+  async getRoom(code: string) {
+    const room = this.rooms.get(code);
+    return room ? clone(room) : null;
+  }
+
+  withRoom<T>(code: string, fn: (room: RoomDoc | null, control: RoomControl) => T) {
+    const run = async () => {
+      const stored = this.rooms.get(code);
+      const room = stored ? clone(stored) : null;
+      let removed = false;
+      const value = fn(room, { remove: () => (removed = true) });
+      if (removed) this.rooms.delete(code);
+      else if (room) this.rooms.set(code, room);
+      return value;
+    };
+    const previous = this.locks.get(code) ?? Promise.resolve();
+    const next = previous.then(run, run);
+    const settled = next.catch(() => undefined);
+    this.locks.set(code, settled);
+    settled.then(() => {
+      if (this.locks.get(code) === settled) this.locks.delete(code);
+    });
+    return next;
+  }
+
+  async dueRooms(codes: string[], now: number) {
+    return codes.filter((code) => {
+      const room = this.rooms.get(code);
+      const due = room ? nextDue(room) : null;
+      return due !== null && due <= now;
+    });
+  }
+
+  async countGenerating(since: number) {
+    return [...this.rooms.values()].filter(
+      (room) => room.state === "generating" && room.generatingSince > since,
+    ).length;
+  }
+
+  async addEvent(kind: string, key: string, at: number) {
+    this.events.push({ kind, key, at });
+  }
+
+  async countEvents(kind: string, key: string, since: number) {
+    return this.events.filter((e) => e.kind === kind && e.key === key && e.at > since).length;
+  }
+
+  async clearEvents(kind: string, key: string) {
+    this.events = this.events.filter((e) => !(e.kind === kind && e.key === key));
+  }
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS trivia_rooms (
+  code             text PRIMARY KEY,
+  doc              jsonb NOT NULL,
+  next_due         bigint,
+  generating_since bigint,
+  updated_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS trivia_events (
+  kind text   NOT NULL,
+  key  text   NOT NULL,
+  at   bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trivia_events_lookup ON trivia_events (kind, key, at);
+CREATE TABLE IF NOT EXISTS socket_io_attachments (
+  id         bigserial UNIQUE,
+  created_at timestamptz DEFAULT now(),
+  payload    bytea
+);
+`;
+
+/** Rooms nobody has touched in this long are deleted. */
+const ROOM_TTL = "12 hours";
+const EVENT_TTL_MS = 24 * 60 * 60 * 1000;
+
+export class PgStore implements Store {
+  private ready: Promise<void>;
+
+  constructor(private pool: Pool) {
+    this.ready = pool.query(SCHEMA).then(() => undefined);
+  }
+
+  private async query(text: string, values: unknown[] = []) {
+    await this.ready;
+    return this.pool.query(text, values);
+  }
+
+  async insertRoom(room: RoomDoc) {
+    // Housekeeping rides along with room creation; it's rare and cheap.
+    await this.query(`DELETE FROM trivia_rooms WHERE updated_at < now() - interval '${ROOM_TTL}'`);
+    await this.query(`DELETE FROM trivia_events WHERE at < $1`, [Date.now() - EVENT_TTL_MS]);
+    const result = await this.query(
+      `INSERT INTO trivia_rooms (code, doc, next_due, generating_since)
+       VALUES ($1, $2, $3, $4) ON CONFLICT (code) DO NOTHING RETURNING code`,
+      [room.code, room, nextDue(room), room.generatingSince || null],
+    );
+    return result.rowCount === 1;
+  }
+
+  async getRoom(code: string) {
+    const result = await this.query(`SELECT doc FROM trivia_rooms WHERE code = $1`, [code]);
+    return (result.rows[0]?.doc as RoomDoc | undefined) ?? null;
+  }
+
+  async withRoom<T>(code: string, fn: (room: RoomDoc | null, control: RoomControl) => T) {
+    await this.ready;
+    const client: PoolClient = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(
+        `SELECT doc FROM trivia_rooms WHERE code = $1 FOR UPDATE`,
+        [code],
+      );
+      const room = (result.rows[0]?.doc as RoomDoc | undefined) ?? null;
+      let removed = false;
+      const value = fn(room, { remove: () => (removed = true) });
+      if (removed) {
+        await client.query(`DELETE FROM trivia_rooms WHERE code = $1`, [code]);
+      } else if (room) {
+        await client.query(
+          `UPDATE trivia_rooms
+             SET doc = $2, next_due = $3, generating_since = $4, updated_at = now()
+           WHERE code = $1`,
+          [code, room, nextDue(room), room.state === "generating" ? room.generatingSince : null],
+        );
+      }
+      await client.query("COMMIT");
+      return value;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async dueRooms(codes: string[], now: number) {
+    if (codes.length === 0) return [];
+    const result = await this.query(
+      `SELECT code FROM trivia_rooms WHERE code = ANY($1) AND next_due <= $2`,
+      [codes, now],
+    );
+    return result.rows.map((row) => row.code as string);
+  }
+
+  async countGenerating(since: number) {
+    const result = await this.query(
+      `SELECT count(*)::int AS n FROM trivia_rooms WHERE generating_since > $1`,
+      [since],
+    );
+    return result.rows[0].n as number;
+  }
+
+  async addEvent(kind: string, key: string, at: number) {
+    await this.query(`INSERT INTO trivia_events (kind, key, at) VALUES ($1, $2, $3)`, [
+      kind,
+      key,
+      at,
+    ]);
+  }
+
+  async countEvents(kind: string, key: string, since: number) {
+    const result = await this.query(
+      `SELECT count(*)::int AS n FROM trivia_events WHERE kind = $1 AND key = $2 AND at > $3`,
+      [kind, key, since],
+    );
+    return result.rows[0].n as number;
+  }
+
+  async clearEvents(kind: string, key: string) {
+    await this.query(`DELETE FROM trivia_events WHERE kind = $1 AND key = $2`, [kind, key]);
+  }
+
+  /** Tests only: start from an empty database. */
+  async truncateAll() {
+    await this.query(`TRUNCATE trivia_rooms, trivia_events`);
+  }
+
+  async close() {
+    await this.pool.end();
+  }
+}

@@ -26,11 +26,8 @@ pipeline.generateQuestions = (interests, count) =>
       ),
     );
   });
-const { registerSocketHandlers } = require("../server/dist/socket-handlers");
-
-const server = createServer();
-const io = new Server(server, { cors: { origin: true } });
-io.on("connection", (socket) => registerSocketHandlers(io, socket));
+const { startServer } = require("./harness.cjs");
+let app;
 
 function event(socket, name, predicate = () => true, ms = 3000) {
   return new Promise((resolve, reject) => {
@@ -50,8 +47,8 @@ function event(socket, name, predicate = () => true, ms = 3000) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function run() {
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${server.address().port}`;
+  app = await startServer();
+  const { url } = app;
   const clients = [];
   async function client() {
     const socket = connect(url, { transports: ["websocket"], forceNew: true });
@@ -149,13 +146,11 @@ async function run() {
     );
   } finally {
     for (const socket of clients) socket.disconnect();
-    await new Promise((resolve) => io.close(resolve));
-    server.close();
+    await app.stop();
   }
 }
 run().catch((error) => {
   console.error(error);
   process.exitCode = 1;
-  io.close();
-  server.close();
+  if (app) app.stop();
 });

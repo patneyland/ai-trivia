@@ -32,7 +32,10 @@ export type ServerToClientEvents = {
   server_config: (payload: ServerConfig) => void;
 };
 
-export type ServerConfig = { pinRequired: boolean; maxQuestions: number };
+/** Where the game's Socket.IO server listens, locally and on Vercel (api/socket.js). */
+export const SOCKET_PATH = "/api/socket/socket.io";
+
+export type ServerConfig ={ pinRequired: boolean; maxQuestions: number };
 
 export type AnswerAcknowledgment =
   | { accepted: true; choice: string }

@@ -39,3 +39,11 @@ mode or test endpoint.
 ## Limits test
 
 `tests/limits-flow.cjs` sets `HOST_PIN`, `MAX_QUESTIONS`, `MAX_GAMES_PER_HOUR` and `MAX_ACTIVE_GENERATIONS` to small values and checks: the PIN prompt config, missing/wrong/right PIN, the question cap, one generation at a time, the hourly cap, the lockout after five wrong PINs, and that players join without a PIN.
+
+## Postgres mode and two server copies
+
+Set `TRIVIA_TEST_DATABASE_URL` to a throwaway Postgres to run every test with rooms in
+Postgres and the Socket.IO Postgres adapter, as on Vercel. The tests empty the
+`trivia_rooms` and `trivia_events` tables first, so never point it at a real database.
+`tests/multi-server.cjs` only runs in this mode: two server copies share the database,
+the host on one and a phone on the other. CI runs the whole suite both ways.

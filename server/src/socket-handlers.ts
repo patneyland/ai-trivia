@@ -8,507 +8,446 @@ import {
   UpdateSettingsSchema,
 } from "@trivia/shared";
 import type {
+  AnswerAcknowledgment,
   ClientToServerEvents,
   ServerToClientEvents,
 } from "@trivia/shared";
 import {
-  HOST_GRACE_MS,
-  PLAYER_GRACE_MS,
-  advanceQuestion,
-  allPlayersAnswered,
+  addPlayer,
   allPlayersSubmitted,
-  bindSocket,
-  cancelGrace,
+  applyDeadlines,
   clearInterests,
-  clearTimer,
-  createRoom,
-  createSession,
-  deleteRoom,
-  getAnsweredCount,
-  getPlayerIdForSession,
-  getPlayerIdForSocket,
-  getRoomByCode,
-  getRoomForPlayer,
+  isMember,
   isPlayerInRoom,
-  joinRoom,
+  isRoomCode,
+  issueToken,
+  loadQuestions,
   newPlayerId,
+  newRoomDoc,
+  playerForToken,
+  publicRoom,
+  questionDeadline,
+  randomCode,
   recordAnswer,
   removePlayer,
   resetForNewRound,
-  scheduleGrace,
-  setPlayerConnected,
+  revealCurrentQuestion,
+  revealIfEveryoneAnswered,
+  roomCodeFromToken,
+  setConnected,
   setPlayerInterests,
-  setRoomQuestions,
-  setRoomState,
-  startTimer,
-  unbindSocket,
+  startCurrentQuestion,
+  startGenerating,
+  stopGenerating,
   updateSettings,
-} from "./room-manager";
+  type DeadlineResult,
+  type RoomDoc,
+} from "./game";
 import { generateQuestions } from "./ai/pipeline";
 import {
   MAX_QUESTIONS,
+  canStartGame,
   checkHostPin,
   clampQuestionCount,
   clientAddress,
   pinRequired,
-  reserveGeneration,
+  recordGameStart,
 } from "./limits";
+import type { Store } from "./store";
 
-type TriviaServer = Server<ClientToServerEvents, ServerToClientEvents>;
-type TriviaSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
-type LiveRoom = NonNullable<ReturnType<typeof getRoomByCode>>;
+type SocketData = { playerId?: string; roomCode?: string };
+export type TriviaServer = Server<ClientToServerEvents, ServerToClientEvents, {}, SocketData>;
+type TriviaSocket = Socket<ClientToServerEvents, ServerToClientEvents, {}, SocketData>;
 
-function publicRoom(room: ReturnType<typeof getRoomByCode>) {
-  if (!room) return null;
-  // Always compute the live answered count
-  const answeredCount = getAnsweredCount(room);
-  if (room.state !== "playing") return { ...room, answeredCount };
-  return {
-    ...room,
-    answeredCount,
-    questions: room.questions.map((question) => ({
-      ...question,
-      answer: "",
-    })),
-    answers: {},
-  };
-}
+/** How often each server copy checks its rooms for passed deadlines (question timer, grace). */
+const TICK_MS = Number(process.env.TICK_MS) || 1000;
 
-function emitRoom(io: Server, roomCode: string) {
-  const room = getRoomByCode(roomCode);
-  if (!room) return;
-  io.to(roomCode).emit("room_updated", { room: publicRoom(room)! });
-}
+type Tools = { now: number; close: (message: string) => void };
+type Change<T> = {
+  value: T | undefined;
+  room: RoomDoc | null;
+  closed?: string;
+  deadlines: DeadlineResult;
+};
 
-function scoreAnswer(
-  isCorrect: boolean,
-  timeMs: number,
-  timerSeconds: number,
-): number {
-  if (!isCorrect) return 0;
-  const maxMs = timerSeconds * 1000;
-  const ratio = Math.min(Math.max(timeMs / maxMs, 0), 1);
-  const score = Math.round(1000 * (1 - ratio));
-  return Math.max(0, score);
-}
-
-function revealCurrentQuestion(room: LiveRoom): void {
-  clearTimer(room.code);
-  const question = room.questions[room.currentQuestion];
-  if (!question) return;
-
-  const key = String(room.currentQuestion);
-  const answers = room.answers[key] ?? {};
-  room.players = room.players.map((player) => {
-    const submission = answers[player.id];
-    if (!submission) return player;
-    const earned = scoreAnswer(
-      submission.choice === question.answer,
-      submission.timeMs,
-      room.timerSeconds,
-    );
-    return { ...player, score: player.score + earned };
+/**
+ * Load a room, apply any deadline that has passed, run fn, save.
+ * Null when the room doesn't exist. fn is skipped when a deadline closed the room.
+ */
+async function change<T>(
+  store: Store,
+  code: string,
+  fn?: (room: RoomDoc, tools: Tools) => T,
+): Promise<Change<T> | null> {
+  const now = Date.now();
+  return store.withRoom(code, (room, control) => {
+    if (!room) return null;
+    const deadlines = applyDeadlines(room, now);
+    let closed = deadlines.closed;
+    let value: T | undefined;
+    if (!closed && fn) {
+      value = fn(room, { now, close: (message) => (closed = message) });
+    }
+    if (closed) control.remove();
+    return { value, room: closed ? null : room, closed, deadlines };
   });
-
-  setRoomState(room, "revealing");
 }
 
-function startCurrentQuestion(io: TriviaServer, room: LiveRoom): boolean {
-  if (!room.questions[room.currentQuestion]) {
-    clearTimer(room.code);
-    setRoomState(room, "lobby");
-    io.to(room.code).emit("generation_error", {
-      message: "No questions were generated. Please try again.",
+/** Tell every phone in the room what changed (or that it closed). */
+function publish(io: TriviaServer, code: string, result: Change<unknown>) {
+  if (result.closed) {
+    io.to(code).emit("error", { message: result.closed });
+    io.to(code).emit("session_expired");
+    // With the Postgres adapter a broadcast is delivered only after it is published,
+    // so emptying the room right away would drop the messages above.
+    setTimeout(() => io.in(code).socketsLeave(code), 2000).unref();
+    return;
+  }
+  if (!result.room) return;
+  io.to(code).emit("room_updated", { room: publicRoom(result.room) });
+  if (result.deadlines.generationFailed) {
+    io.to(code).emit("generation_error", {
+      message: "Making the questions took too long. Please try again.",
     });
-    return false;
-  }
-
-  setRoomState(room, "playing");
-  startTimer(room, () => {
-    // Timer expired - auto-reveal, scoring unanswered players as 0
-    revealCurrentQuestion(room);
-    emitRoom(io, room.code);
-  });
-  return true;
-}
-
-/** If the players still here have all answered, don't make them wait out the timer. */
-function revealIfEveryoneAnswered(room: LiveRoom): void {
-  if (room.state === "playing" && allPlayersAnswered(room)) {
-    revealCurrentQuestion(room);
   }
 }
 
-function closeRoom(io: TriviaServer, roomCode: string, message: string): void {
-  io.to(roomCode).emit("error", { message });
-  io.to(roomCode).emit("session_expired");
-  io.in(roomCode).socketsLeave(roomCode);
-  deleteRoom(roomCode);
-}
+const NOT_MEMBER = Symbol("not a member");
 
-/** Take whoever this socket is playing as out of their room for good (explicit leave). */
-function leaveCurrentRoom(io: TriviaServer, socket: TriviaSocket): void {
-  const playerId = getPlayerIdForSocket(socket.id);
-  if (!playerId) return;
-  const room = getRoomForPlayer(playerId);
-  unbindSocket(socket.id);
-  if (!room) {
-    removePlayer(playerId);
-    return;
-  }
-  socket.leave(room.code);
-  if (room.hostId === playerId) {
-    closeRoom(io, room.code, "The host ended the game.");
-    return;
-  }
-  const remaining = removePlayer(playerId);
-  if (remaining) {
-    revealIfEveryoneAnswered(remaining);
-    emitRoom(io, remaining.code);
-  }
-}
-
-function sendJoined(socket: TriviaSocket, room: LiveRoom, playerId: string) {
-  socket.emit("room_joined", {
-    room: publicRoom(room)!,
-    playerId,
-    sessionToken: createSession(playerId),
-  });
-}
-
-export function registerSocketHandlers(io: TriviaServer, socket: TriviaSocket) {
-  socket.emit("server_config", {
-    pinRequired: pinRequired(),
-    maxQuestions: MAX_QUESTIONS,
-  });
+export function registerSocketHandlers(
+  io: TriviaServer,
+  socket: TriviaSocket,
+  store: Store,
+) {
+  socket.emit("server_config", { pinRequired: pinRequired(), maxQuestions: MAX_QUESTIONS });
   const address = clientAddress(socket.handshake.headers, socket.handshake.address);
 
-  /** The room and stable player id behind this socket, if any. */
-  const current = () => {
-    const playerId = getPlayerIdForSocket(socket.id);
-    if (!playerId) return null;
-    const room = getRoomForPlayer(playerId);
-    if (!room) return null;
-    return { playerId, room };
-  };
-  const asHost = () => {
-    const ctx = current();
-    return ctx && ctx.room.hostId === ctx.playerId ? ctx : null;
-  };
-
-  socket.on("create_room", (payload) => {
-    const parsed = CreateRoomSchema.safeParse(payload);
-    if (!parsed.success) {
-      socket.emit("error", { message: "Invalid host details." });
-      return;
-    }
-    const pin = checkHostPin(parsed.data.pin, address);
-    if (!pin.ok) {
-      socket.emit("error", { message: pin.message });
-      return;
-    }
-    leaveCurrentRoom(io, socket);
-    const playerId = newPlayerId();
-    const room = createRoom(playerId);
-    if (parsed.data.questionCount !== undefined)
-      updateSettings(room, {
-        questionCount: clampQuestionCount(parsed.data.questionCount),
-      });
-    bindSocket(socket.id, playerId);
+  const sendJoined = (room: RoomDoc, playerId: string, sessionToken: string) => {
+    socket.data.playerId = playerId;
+    socket.data.roomCode = room.code;
     socket.join(room.code);
-    sendJoined(socket, room, playerId);
-  });
+    socket.emit("room_joined", { room: publicRoom(room), playerId, sessionToken });
+  };
 
-  socket.on("join_room", (payload) => {
-    const parsed = JoinRoomSchema.safeParse(payload);
-    if (!parsed.success) {
-      socket.emit("error", { message: "Invalid room code or name." });
-      return;
+  /**
+   * Run fn on this socket's room, as this socket's player. Skipped (returns
+   * NOT_MEMBER) if the socket isn't that player's current connection.
+   */
+  const act = async <T>(
+    fn: (room: RoomDoc, playerId: string, tools: Tools) => T,
+    { hostOnly = false } = {},
+  ): Promise<T | typeof NOT_MEMBER> => {
+    const { playerId, roomCode } = socket.data;
+    if (!playerId || !roomCode) return NOT_MEMBER;
+    const result = await change(store, roomCode, (room, tools) => {
+      if (room.sockets[playerId] !== socket.id) return NOT_MEMBER;
+      if (hostOnly && room.hostId !== playerId) return NOT_MEMBER;
+      return fn(room, playerId, tools);
+    });
+    if (!result) return NOT_MEMBER;
+    if (result.value !== NOT_MEMBER || result.deadlines.changed || result.closed) {
+      publish(io, roomCode, result);
     }
-    const code = parsed.data.code.toUpperCase();
-    const existingRoom = getRoomByCode(code);
-    if (!existingRoom) {
-      socket.emit("error", { message: "Room not found." });
-      return;
-    }
-    const ctx = current();
-    if (ctx && ctx.room.code === code) {
-      if (ctx.room.hostId === ctx.playerId) {
-        socket.emit("error", {
-          message: "Host controls the room and cannot join as a player.",
-        });
-        return;
-      }
-      // Already in this room (e.g. double tap): just resend the state.
-      sendJoined(socket, ctx.room, ctx.playerId);
-      return;
-    }
+    return result.value === undefined ? NOT_MEMBER : result.value;
+  };
 
-    leaveCurrentRoom(io, socket);
+  /** Take whoever this socket is playing as out of their room for good. */
+  const leaveCurrentRoom = async () => {
+    const { playerId, roomCode } = socket.data;
+    socket.data = {};
+    if (!playerId || !roomCode) return;
+    socket.leave(roomCode);
+    const result = await change(store, roomCode, (room, { close }) => {
+      if (room.sockets[playerId] !== socket.id) return;
+      if (room.hostId === playerId) close("The host ended the game.");
+      else removePlayer(room, playerId);
+    });
+    if (result) publish(io, roomCode, result);
+  };
+
+  const fail = (message: string) => socket.emit("error", { message });
+
+  socket.on("create_room", async (payload) => {
+    const parsed = CreateRoomSchema.safeParse(payload);
+    if (!parsed.success) return fail("Invalid host details.");
+    const pin = await checkHostPin(store, parsed.data.pin, address);
+    if (!pin.ok) return fail(pin.message);
+    await leaveCurrentRoom();
     const playerId = newPlayerId();
-    const room = joinRoom(code, playerId, parsed.data.playerName.trim());
-    if (!room) {
-      socket.emit("error", { message: "Room not found." });
-      return;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const room = newRoomDoc(randomCode(), playerId, socket.id);
+      if (parsed.data.questionCount !== undefined) {
+        updateSettings(room, { questionCount: clampQuestionCount(parsed.data.questionCount) });
+      }
+      const token = issueToken(room, playerId);
+      if (await store.insertRoom(room)) return sendJoined(room, playerId, token);
     }
-    bindSocket(socket.id, playerId);
-    socket.join(code);
-    sendJoined(socket, room, playerId);
-    emitRoom(io, code);
+    fail("Could not create a room. Please try again.");
   });
 
-  socket.on("rejoin_room", (payload) => {
+  socket.on("join_room", async (payload) => {
+    const parsed = JoinRoomSchema.safeParse(payload);
+    if (!parsed.success) return fail("Invalid room code or name.");
+    const code = parsed.data.code.toUpperCase();
+
+    // Already in this room (e.g. double tap): just resend the state.
+    const { playerId: currentId, roomCode: currentCode } = socket.data;
+    if (currentId && currentCode === code) {
+      const again = await change(store, code, (room) => {
+        if (room.sockets[currentId] !== socket.id) return null;
+        if (room.hostId === currentId) return "host" as const;
+        return { room: structuredClone(room), token: issueToken(room, currentId) };
+      });
+      if (again?.value === "host") {
+        return fail("Host controls the room and cannot join as a player.");
+      }
+      if (again?.value) return sendJoined(again.value.room, currentId, again.value.token);
+    }
+
+    await leaveCurrentRoom();
+    const playerId = newPlayerId();
+    const result = await change(store, code, (room) => {
+      addPlayer(room, playerId, parsed.data.playerName.trim(), socket.id);
+      return issueToken(room, playerId);
+    });
+    if (!result?.room || !result.value) {
+      if (result) publish(io, code, result);
+      return fail("Room not found.");
+    }
+    sendJoined(result.room, playerId, result.value);
+    publish(io, code, result);
+  });
+
+  socket.on("rejoin_room", async (payload) => {
     const parsed = RejoinRoomSchema.safeParse(payload);
-    const playerId = parsed.success
-      ? getPlayerIdForSession(parsed.data.sessionToken)
+    const token = parsed.success ? parsed.data.sessionToken : "";
+    const code = roomCodeFromToken(token);
+    const result = code
+      ? await change(store, code, (room, { now }) => {
+          const playerId = playerForToken(room, token);
+          if (!playerId || !isMember(room, playerId)) return null;
+          const previousSocket = room.sockets[playerId];
+          room.sockets[playerId] = socket.id;
+          setConnected(room, playerId, true, now);
+          return { playerId, previousSocket };
+        })
       : null;
-    const room = playerId ? getRoomForPlayer(playerId) : null;
-    if (
-      !playerId ||
-      !room ||
-      (room.hostId !== playerId && !isPlayerInRoom(room, playerId))
-    ) {
+    if (!code || !result?.room || !result.value) {
+      if (code && result) publish(io, code, result);
       socket.emit("session_expired");
       return;
     }
-
-    // If this socket was someone else, that someone has left.
-    const other = getPlayerIdForSocket(socket.id);
-    if (other && other !== playerId) leaveCurrentRoom(io, socket);
-
-    const previousSocket = bindSocket(socket.id, playerId);
-    if (previousSocket) {
-      // Same player open in another tab or a dead connection: this one wins.
-      io.in(previousSocket).socketsLeave(room.code);
+    const { playerId, previousSocket } = result.value;
+    // If this socket was someone else before, that someone has left.
+    if (socket.data.playerId && socket.data.playerId !== playerId) await leaveCurrentRoom();
+    if (previousSocket && previousSocket !== socket.id) {
+      // Same player open in another tab, or a dead connection: this one wins.
+      io.in(previousSocket).socketsLeave(code);
     }
-    cancelGrace(playerId);
-    setPlayerConnected(room, playerId, true);
-    socket.join(room.code);
-    sendJoined(socket, room, playerId);
-    emitRoom(io, room.code);
+    sendJoined(result.room, playerId, token);
+    publish(io, code, result);
   });
 
-  socket.on("leave_room", () => {
-    leaveCurrentRoom(io, socket);
-  });
+  socket.on("leave_room", () => leaveCurrentRoom());
 
-  socket.on("update_settings", (payload) => {
+  socket.on("update_settings", async (payload) => {
     const parsed = UpdateSettingsSchema.safeParse(payload);
-    if (!parsed.success) {
-      socket.emit("error", { message: "Invalid settings." });
-      return;
-    }
-    const ctx = asHost();
-    if (!ctx) return;
-    updateSettings(ctx.room, {
-      ...parsed.data,
-      questionCount: clampQuestionCount(parsed.data.questionCount),
-    });
-    emitRoom(io, ctx.room.code);
+    if (!parsed.success) return fail("Invalid settings.");
+    await act(
+      (room) =>
+        updateSettings(room, {
+          ...parsed.data,
+          questionCount: clampQuestionCount(parsed.data.questionCount),
+        }),
+      { hostOnly: true },
+    );
   });
 
-  socket.on("collect_interests", () => {
-    const ctx = asHost();
-    if (!ctx) return;
-    const { room } = ctx;
-    if (room.state === "results") {
-      resetForNewRound(room);
-    }
-    clearInterests(room);
-    // Interest collection now happens directly in lobby for players.
-    setRoomState(room, "lobby");
-    emitRoom(io, room.code);
+  socket.on("collect_interests", async () => {
+    await act(
+      (room) => {
+        if (room.state === "results") resetForNewRound(room);
+        clearInterests(room);
+        // Interest collection now happens directly in lobby for players.
+        room.state = "lobby";
+      },
+      { hostOnly: true },
+    );
   });
 
-  socket.on("submit_interests", (payload) => {
+  socket.on("submit_interests", async (payload) => {
     const parsed = SubmitInterestsSchema.safeParse(payload);
-    if (!parsed.success) {
-      socket.emit("error", { message: "Invalid interests." });
-      return;
-    }
-    const ctx = current();
-    if (!ctx) return;
-    if (!isPlayerInRoom(ctx.room, ctx.playerId)) {
-      socket.emit("error", { message: "Only players can submit interests." });
-      return;
-    }
-    setPlayerInterests(ctx.room, ctx.playerId, parsed.data.interests);
-    emitRoom(io, ctx.room.code);
+    if (!parsed.success) return fail("Invalid interests.");
+    const outcome = await act((room, playerId) => {
+      if (!isPlayerInRoom(room, playerId)) return "not player" as const;
+      setPlayerInterests(room, playerId, parsed.data.interests);
+    });
+    if (outcome === "not player") fail("Only players can submit interests.");
   });
 
   socket.on("start_game", async () => {
-    const ctx = asHost();
-    if (!ctx) return;
-    const { room } = ctx;
-    if (room.state !== "lobby" && room.state !== "collecting_interests") return;
-    if (!room.players.some((player) => player.connected)) {
-      socket.emit("error", { message: "At least one player must join first." });
-      return;
-    }
-    if (!allPlayersSubmitted(room)) {
-      socket.emit("error", { message: "All players must submit interests." });
-      return;
-    }
-    const slot = reserveGeneration();
-    if (!slot.ok) {
-      socket.emit("error", { message: slot.message });
-      return;
-    }
-    setRoomState(room, "generating");
-    emitRoom(io, room.code);
+    const { roomCode } = socket.data;
+    if (!roomCode) return;
+    const limit = await canStartGame(store);
+    const started = await act(
+      (room, _playerId, { now }) => {
+        if (room.state !== "lobby" && room.state !== "collecting_interests") return null;
+        if (!room.players.some((player) => player.connected)) {
+          return { error: "At least one player must join first." };
+        }
+        if (!allPlayersSubmitted(room)) return { error: "All players must submit interests." };
+        if (!limit.ok) return { error: limit.message };
+        const generationId = startGenerating(room, now);
+        return {
+          generationId,
+          interests: room.players.flatMap((player) => player.interests),
+          count: room.questionCount,
+        };
+      },
+      { hostOnly: true },
+    );
+    if (started === NOT_MEMBER || !started) return;
+    if ("error" in started) return fail(started.error!);
+    await recordGameStart(store);
 
-    const interests = room.players.flatMap((player) => player.interests);
+    let questions;
     try {
-      const questions = await generateQuestions(
-        interests,
-        room.questionCount,
-        (progress) => {
-          io.to(room.code).emit("generation_progress", progress);
-        },
-        { roomCode: room.code },
+      questions = await generateQuestions(
+        started.interests,
+        started.count,
+        (progress) => io.to(roomCode).emit("generation_progress", progress),
+        { roomCode },
       );
-      // The room may have closed while we waited on the AI.
-      const stateNow: string = room.state; // can change during the await
-      if (getRoomByCode(room.code) !== room || stateNow !== "generating") return;
-      setRoomQuestions(room, questions);
-      startCurrentQuestion(io, room);
-      emitRoom(io, room.code);
     } catch (error) {
       console.error("[start_game] Question generation failed:", error);
-      if (getRoomByCode(room.code) !== room) return;
-      setRoomState(room, "lobby");
-      emitRoom(io, room.code);
-      io.to(room.code).emit("generation_error", {
+      const result = await change(store, roomCode, (room) => {
+        if (room.generationId === started.generationId) stopGenerating(room);
+      });
+      if (!result) return;
+      publish(io, roomCode, result);
+      io.to(roomCode).emit("generation_error", {
         message: "Failed to generate questions.",
         details: error instanceof Error ? error.message : "Unknown error",
       });
-    } finally {
-      slot.release();
+      return;
+    }
+    // The room may have closed or moved on while we waited on the AI.
+    const result = await change(store, roomCode, (room, { now }) => {
+      if (room.state !== "generating" || room.generationId !== started.generationId) {
+        return "stale" as const;
+      }
+      return loadQuestions(room, questions, now) ? ("started" as const) : ("empty" as const);
+    });
+    if (!result) return;
+    publish(io, roomCode, result);
+    if (result.value === "empty") {
+      io.to(roomCode).emit("generation_error", {
+        message: "No questions were generated. Please try again.",
+      });
     }
   });
 
-  socket.on("submit_answer", (payload, acknowledge) => {
+  socket.on("submit_answer", async (payload, acknowledge) => {
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
-    const ctx = current();
-    if (!ctx || !isPlayerInRoom(ctx.room, ctx.playerId)) {
-      reply({
-        accepted: false,
-        message: "You are no longer in this game.",
-        canRetry: false,
-      });
-      return;
-    }
-    const { room, playerId } = ctx;
+    const gone: AnswerAcknowledgment = {
+      accepted: false,
+      message: "You are no longer in this game.",
+      canRetry: false,
+    };
     const parsed = SubmitAnswerSchema.safeParse(payload);
-    if (!parsed.success) {
-      reply({
-        accepted: false,
-        message: "That answer could not be submitted.",
-        canRetry: false,
-      });
-      return;
-    }
-    if (
-      parsed.data.questionIndex !== room.currentQuestion ||
-      parsed.data.timerStartedAt !== room.timerStartedAt
-    ) {
-      reply({
-        accepted: false,
-        message: "This question has ended.",
-        canRetry: false,
-      });
-      return;
-    }
-    const existing = room.answers[String(room.currentQuestion)]?.[playerId];
-    if (existing) {
-      reply({ accepted: true, choice: existing.choice });
-      return;
-    }
-    if (
-      room.state !== "playing" ||
-      Date.now() >= room.timerStartedAt + room.timerSeconds * 1000
-    ) {
-      reply({
-        accepted: false,
-        message: "Time is up. Waiting for the answer.",
-        canRetry: false,
-      });
-      return;
-    }
-    if (
-      !room.questions[room.currentQuestion]?.options.includes(
-        parsed.data.choice,
-      )
-    ) {
-      reply({
-        accepted: false,
-        message: "Choose one of the answers shown.",
-        canRetry: true,
-      });
-      return;
-    }
-    recordAnswer(room, room.currentQuestion, playerId, {
-      choice: parsed.data.choice,
-      timeMs: parsed.data.timeMs,
+    const outcome = await act((room, playerId, { now }): AnswerAcknowledgment => {
+      if (!isPlayerInRoom(room, playerId)) return gone;
+      if (!parsed.success) {
+        return { accepted: false, message: "That answer could not be submitted.", canRetry: false };
+      }
+      const { questionIndex, timerStartedAt, choice, timeMs } = parsed.data;
+      if (questionIndex !== room.currentQuestion || timerStartedAt !== room.timerStartedAt) {
+        return { accepted: false, message: "This question has ended.", canRetry: false };
+      }
+      const existing = room.answers[String(room.currentQuestion)]?.[playerId];
+      if (existing) return { accepted: true, choice: existing.choice };
+      if (room.state !== "playing" || now >= questionDeadline(room)) {
+        return { accepted: false, message: "Time is up. Waiting for the answer.", canRetry: false };
+      }
+      if (!room.questions[room.currentQuestion]?.options.includes(choice)) {
+        return { accepted: false, message: "Choose one of the answers shown.", canRetry: true };
+      }
+      recordAnswer(room, playerId, { choice, timeMs });
+      revealIfEveryoneAnswered(room);
+      return { accepted: true, choice };
     });
-    reply({ accepted: true, choice: parsed.data.choice });
-    revealIfEveryoneAnswered(room);
-    emitRoom(io, room.code);
+    reply(outcome === NOT_MEMBER ? gone : outcome);
   });
 
-  socket.on("reveal_answer", () => {
-    const ctx = asHost();
-    if (!ctx || ctx.room.state !== "playing") return;
-    revealCurrentQuestion(ctx.room);
-    emitRoom(io, ctx.room.code);
+  socket.on("reveal_answer", async () => {
+    await act(
+      (room) => {
+        if (room.state === "playing") revealCurrentQuestion(room);
+      },
+      { hostOnly: true },
+    );
   });
 
-  socket.on("next_question", () => {
-    const ctx = asHost();
-    if (!ctx) return;
-    const { room } = ctx;
-    if (room.state !== "revealing") return;
-    if (room.currentQuestion + 1 >= room.questions.length) {
-      setRoomState(room, "results");
-    } else {
-      advanceQuestion(room);
-      startCurrentQuestion(io, room);
-    }
-    emitRoom(io, room.code);
+  socket.on("next_question", async () => {
+    await act(
+      (room, _playerId, { now }) => {
+        if (room.state !== "revealing") return;
+        if (room.currentQuestion + 1 >= room.questions.length) {
+          room.state = "results";
+        } else {
+          room.currentQuestion += 1;
+          startCurrentQuestion(room, now);
+        }
+      },
+      { hostOnly: true },
+    );
   });
 
-  socket.on("start_question", () => {
-    const ctx = asHost();
-    if (!ctx || ctx.room.state !== "ready") return;
-    startCurrentQuestion(io, ctx.room);
-    emitRoom(io, ctx.room.code);
+  socket.on("start_question", async () => {
+    await act(
+      (room, _playerId, { now }) => {
+        if (room.state === "ready") startCurrentQuestion(room, now);
+      },
+      { hostOnly: true },
+    );
   });
 
-  socket.on("disconnect", () => {
-    // Only matters if this was the player's current connection.
-    const playerId = unbindSocket(socket.id);
-    if (!playerId) return;
-    const room = getRoomForPlayer(playerId);
-    if (!room) return;
-
-    // Keep their seat and score; drop them only if they stay away.
-    setPlayerConnected(room, playerId, false);
-    const isHost = room.hostId === playerId;
-    if (!isHost) revealIfEveryoneAnswered(room);
-    emitRoom(io, room.code);
-
-    scheduleGrace(playerId, isHost ? HOST_GRACE_MS : PLAYER_GRACE_MS, () => {
-      const stillRoom = getRoomForPlayer(playerId);
-      if (!stillRoom) return;
-      if (isHost) {
-        closeRoom(io, stillRoom.code, "The host left. Room closed.");
-        return;
-      }
-      const remaining = removePlayer(playerId);
-      if (remaining) {
-        revealIfEveryoneAnswered(remaining);
-        emitRoom(io, remaining.code);
-      }
+  socket.on("disconnect", async () => {
+    // Keep their seat and score; the room's grace deadline drops them if they stay away.
+    await act((room, playerId, { now }) => {
+      delete room.sockets[playerId];
+      setConnected(room, playerId, false, now);
+      if (room.hostId !== playerId) revealIfEveryoneAnswered(room);
     });
   });
+}
+
+/**
+ * Wire the game onto a Socket.IO server: handlers for each connection, plus a
+ * ticker that applies passed deadlines (question timer, grace periods) for the
+ * rooms this server copy has sockets in.
+ */
+export function attachTrivia(io: TriviaServer, store: Store) {
+  io.on("connection", (socket) => {
+    registerSocketHandlers(io, socket, store);
+  });
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const codes = [...io.of("/").adapter.rooms.keys()].filter(isRoomCode);
+      for (const code of await store.dueRooms(codes, Date.now())) {
+        const result = await change(store, code);
+        if (result && (result.deadlines.changed || result.closed)) publish(io, code, result);
+      }
+    } catch (error) {
+      console.error("[tick]", error);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(tick, TICK_MS);
+  timer.unref();
+  return { stop: () => clearInterval(timer) };
 }

@@ -72,7 +72,7 @@ Progress events stream back to the room over Socket.IO as each stage runs, so pl
 A TypeScript monorepo with three npm workspaces:
 
 - **`shared/`** is the source of truth. It holds the Zod schemas for rooms, players, and questions, plus the typed Socket.IO event contracts (`ClientToServerEvents` / `ServerToClientEvents`). Both the client and server import from here, so a change to the wire format is a compile error on both sides, not a runtime surprise.
-- **`server/`** is Express + Socket.IO. An in-memory room manager owns all game state and timers; socket handlers validate every inbound payload with the shared schemas, run the AI pipeline, score answers, and broadcast room updates.
+- **`server/`** is Express + Socket.IO. Rooms live in a store (`server/src/store.ts`): in memory locally, or in Neon Postgres when `DATABASE_URL` is set, one locked row per room. Game rules are plain functions on the room (`server/src/game.ts`); the question timer and reconnect grace periods are deadlines stored on the room; socket handlers validate every inbound payload with the shared schemas, run the AI pipeline, score answers, and broadcast room updates.
 - **`client/`** is React + Vite with Tailwind, `wouter` for routing, `framer-motion` for animation, `qrcode.react` for the join QR, and `canvas-confetti` for the win screen.
 
 ```
@@ -80,7 +80,7 @@ phones / host screen
         |
    Socket.IO  (events typed by shared/)
         |
-   socket handlers  ->  room manager (in-memory state + timers)
+   socket handlers  ->  game rules  ->  store (memory, or Neon Postgres)
         |
    AI pipeline  ->  OpenRouter (4 stages, web search in stage 2)
 ```
@@ -121,28 +121,34 @@ To open the QR-join flow from a phone on the same network, point the phone at th
 
 ## Deploy
 
-The repo ships a multi-stage `Dockerfile`: stage one installs the workspaces and builds shared, server, then client; stage two copies only the built artifacts and production dependencies. `railway.toml` points Railway at that Dockerfile and sets a `/health` healthcheck with an on-failure restart policy.
+Moving from Railway to Vercel + Neon is in progress; see `docs/vercel-migration.md`.
 
-The Dockerfile sets `NODE_ENV=production`, so the server serves the built client from `client/dist` and falls back to `index.html`; one service hosts both the API and the front end. Railway provides `PORT` at runtime.
+On Vercel the built client (`client/dist`) is served as static files and the game's
+Socket.IO server runs as a Function (`api/socket.js`, from `server/src/vercel.ts`) at
+`/api/socket/socket.io`, WebSocket only. Rooms live in Neon, and
+`@socket.io/postgres-adapter` relays broadcasts between Function copies. Vercel
+deploys `main` through its Git integration; `.github/workflows/ci.yml` builds and runs
+the tests, with rooms in memory and again in Postgres.
 
-Railway deploys `main` through its GitHub integration (connect the repo to the service once in the Railway dashboard). The GitHub Actions workflow in `.github/workflows/ci.yml` only builds and runs the tests.
-
-Set these variables on the Railway service:
+Variables:
 
 | Variable | Needed | What it does |
 |---|---|---|
 | `OPENROUTER_API_KEY` | yes | AI calls |
+| `DATABASE_URL` | yes on Vercel | Neon's **direct** address (no `-pooler`), `sslmode=require`. Unset: rooms stay in one process's memory. |
 | `HOST_PIN` | yes, on any public URL | Only people with the PIN can create a game. Players never need it. Five wrong tries locks that address out for 10 minutes. |
 | `MAX_QUESTIONS` | no (20) | Cap on questions per game |
 | `MAX_GAMES_PER_HOUR` | no (20) | Cap on games started across the server per rolling hour |
 | `MAX_ACTIVE_GENERATIONS` | no (3) | Cap on games being generated at the same time |
 
+The `Dockerfile` and `railway.toml` serve the current Railway deploy and go away once
+the domain moves.
+
 ## Known limitations
 
-- **Rooms are in-memory.** All game state lives in `Map`s in the server process (`server/src/room-manager.ts`). A restart or redeploy drops every active room. There is no database.
-- **One server process.** Because state is in-memory, the server does not scale horizontally as written; it assumes a single instance.
-- **Host is a single point of failure.** If the host disconnects, the room closes for everyone.
-- **No auth or persistence.** No accounts, no saved history, no reconnect-into-an-existing-game.
+- **WebSockets on Vercel Hobby close after 5 minutes.** Phones reconnect and rejoin on their own, so a game carries on with a brief "Reconnecting..." blip.
+- **Rooms expire.** A room nobody touches for 12 hours is deleted.
+- **No accounts.** No saved history beyond the current room.
 
 ## License
 

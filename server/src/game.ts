@@ -1,0 +1,348 @@
+import { createHash, randomBytes, randomUUID } from "crypto";
+import type { Player, Question, Room } from "@trivia/shared";
+
+// Game rules as plain functions on a room document. No timers, no maps, no I/O:
+// the store loads a room, these change it, the store saves it. That is what lets
+// any server copy handle any room.
+
+/** A room plus the server-only fields that never go to phones. */
+export type RoomDoc = Room & {
+  /** player id -> the socket that is that player right now */
+  sockets: Record<string, string>;
+  /** player id -> when an offline player (or host) is dropped, epoch ms */
+  awayUntil: Record<string, number>;
+  /** sha256 of a session secret -> player id */
+  tokens: Record<string, string>;
+  /** set while the AI is making questions */
+  generationId: string;
+  generatingSince: number;
+};
+
+export const PLAYER_GRACE_MS = Number(process.env.PLAYER_GRACE_MS) || 2 * 60_000;
+export const HOST_GRACE_MS = Number(process.env.HOST_GRACE_MS) || 5 * 60_000;
+/** A generation that hasn't reported back by now has died with its server copy. */
+export const GENERATION_TIMEOUT_MS =
+  Number(process.env.GENERATION_TIMEOUT_MS) || 4 * 60_000;
+
+const ROOM_CODE_LENGTH = 6;
+const DEFAULTS = { questionCount: 10, timerSeconds: 20 } as const;
+
+export function randomCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  let code = "";
+  for (let i = 0; i < ROOM_CODE_LENGTH; i += 1) {
+    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return code;
+}
+
+export function isRoomCode(value: string): boolean {
+  return /^[A-Z]{6}$/.test(value);
+}
+
+export function newPlayerId(): string {
+  return randomUUID();
+}
+
+export function newRoomDoc(code: string, hostId: string, socketId: string): RoomDoc {
+  return {
+    code,
+    hostId,
+    hostConnected: true,
+    state: "lobby",
+    players: [],
+    questions: [],
+    currentQuestion: 0,
+    questionCount: DEFAULTS.questionCount,
+    timerSeconds: DEFAULTS.timerSeconds,
+    timerStartedAt: 0,
+    answeredCount: 0,
+    answers: {},
+    sockets: { [hostId]: socketId },
+    awayUntil: {},
+    tokens: {},
+    generationId: "",
+    generatingSince: 0,
+  };
+}
+
+// ---- Sessions: the token a phone keeps so it can rejoin after sleep or refresh ----
+// Token = "<room code>.<secret>". Only a hash of the secret is stored.
+
+const hashSecret = (secret: string) =>
+  createHash("sha256").update(secret).digest("base64url");
+
+export function issueToken(room: RoomDoc, playerId: string): string {
+  const secret = randomBytes(24).toString("base64url");
+  for (const [hash, owner] of Object.entries(room.tokens)) {
+    if (owner === playerId) delete room.tokens[hash];
+  }
+  room.tokens[hashSecret(secret)] = playerId;
+  return `${room.code}.${secret}`;
+}
+
+export function roomCodeFromToken(token: string): string | null {
+  const [code, secret] = token.split(".");
+  return code && secret && isRoomCode(code) ? code : null;
+}
+
+export function playerForToken(room: RoomDoc, token: string): string | null {
+  const secret = token.split(".")[1];
+  if (!secret) return null;
+  return room.tokens[hashSecret(secret)] ?? null;
+}
+
+// ---- Membership ----
+
+export function isPlayerInRoom(room: Room, playerId: string): boolean {
+  return room.players.some((player) => player.id === playerId);
+}
+
+export function isMember(room: RoomDoc, playerId: string): boolean {
+  return room.hostId === playerId || isPlayerInRoom(room, playerId);
+}
+
+export function addPlayer(room: RoomDoc, playerId: string, name: string, socketId: string) {
+  const player: Player = {
+    id: playerId,
+    name,
+    score: 0,
+    interests: [],
+    isHost: false,
+    hasSubmittedInterests: false,
+    connected: true,
+  };
+  room.players.push(player);
+  room.sockets[playerId] = socketId;
+}
+
+function forget(room: RoomDoc, playerId: string) {
+  delete room.sockets[playerId];
+  delete room.awayUntil[playerId];
+  for (const [hash, owner] of Object.entries(room.tokens)) {
+    if (owner === playerId) delete room.tokens[hash];
+  }
+}
+
+/** Remove a player for good. Returns "closed" when it was the host. */
+export function removePlayer(room: RoomDoc, playerId: string): "closed" | "removed" {
+  if (room.hostId === playerId) return "closed";
+  forget(room, playerId);
+  room.players = room.players.filter((player) => player.id !== playerId);
+  revealIfEveryoneAnswered(room);
+  return "removed";
+}
+
+export function setConnected(room: RoomDoc, playerId: string, connected: boolean, now: number) {
+  if (connected) delete room.awayUntil[playerId];
+  else
+    room.awayUntil[playerId] =
+      now + (room.hostId === playerId ? HOST_GRACE_MS : PLAYER_GRACE_MS);
+  if (room.hostId === playerId) {
+    room.hostConnected = connected;
+    return;
+  }
+  const player = room.players.find((item) => item.id === playerId);
+  if (player) player.connected = connected;
+}
+
+// ---- Settings and interests ----
+
+export function updateSettings(
+  room: Room,
+  updates: { questionCount?: number; timerSeconds?: number },
+) {
+  if (typeof updates.questionCount === "number") room.questionCount = updates.questionCount;
+  if (typeof updates.timerSeconds === "number") room.timerSeconds = updates.timerSeconds;
+}
+
+export function setPlayerInterests(room: Room, playerId: string, interests: string[]) {
+  const player = room.players.find((item) => item.id === playerId);
+  if (!player) return;
+  player.interests = interests;
+  player.hasSubmittedInterests = true;
+}
+
+export function clearInterests(room: Room) {
+  room.players.forEach((player) => {
+    player.interests = [];
+    player.hasSubmittedInterests = false;
+  });
+}
+
+export function resetForNewRound(room: RoomDoc) {
+  room.state = "lobby";
+  room.questions = [];
+  room.currentQuestion = 0;
+  room.answers = {};
+  room.timerStartedAt = 0;
+  room.answeredCount = 0;
+  room.generationId = "";
+  room.generatingSince = 0;
+  room.players = room.players.map((player) => ({
+    ...player,
+    score: 0,
+    interests: [],
+    hasSubmittedInterests: false,
+  }));
+}
+
+// Players whose phones are away don't hold up the game.
+function connectedPlayers(room: Room): Player[] {
+  return room.players.filter((player) => player.connected);
+}
+
+export function allPlayersSubmitted(room: Room): boolean {
+  const players = connectedPlayers(room);
+  return players.length > 0 && players.every((player) => player.hasSubmittedInterests);
+}
+
+export function allPlayersAnswered(room: Room): boolean {
+  const players = connectedPlayers(room);
+  if (players.length === 0) return false;
+  const answered = room.answers[String(room.currentQuestion)] ?? {};
+  return players.every((player) => player.id in answered);
+}
+
+export function getAnsweredCount(room: Room): number {
+  const answered = room.answers[String(room.currentQuestion)] ?? {};
+  return connectedPlayers(room).filter((player) => player.id in answered).length;
+}
+
+// ---- Questions ----
+
+export function startGenerating(room: RoomDoc, now: number): string {
+  room.state = "generating";
+  room.generationId = randomUUID();
+  room.generatingSince = now;
+  return room.generationId;
+}
+
+export function stopGenerating(room: RoomDoc) {
+  room.state = "lobby";
+  room.generationId = "";
+  room.generatingSince = 0;
+}
+
+/** Load freshly generated questions and start question 1. False if there were none. */
+export function loadQuestions(room: RoomDoc, questions: Question[], now: number): boolean {
+  room.generationId = "";
+  room.generatingSince = 0;
+  room.questions = questions;
+  room.currentQuestion = 0;
+  room.answers = {};
+  room.answeredCount = 0;
+  return startCurrentQuestion(room, now);
+}
+
+export function startCurrentQuestion(room: RoomDoc, now: number): boolean {
+  if (!room.questions[room.currentQuestion]) {
+    room.state = "lobby";
+    room.timerStartedAt = 0;
+    return false;
+  }
+  room.state = "playing";
+  room.timerStartedAt = now;
+  return true;
+}
+
+export function questionDeadline(room: Room): number {
+  return room.timerStartedAt + room.timerSeconds * 1000;
+}
+
+export function scoreAnswer(isCorrect: boolean, timeMs: number, timerSeconds: number): number {
+  if (!isCorrect) return 0;
+  const ratio = Math.min(Math.max(timeMs / (timerSeconds * 1000), 0), 1);
+  return Math.max(0, Math.round(1000 * (1 - ratio)));
+}
+
+export function revealCurrentQuestion(room: RoomDoc) {
+  const question = room.questions[room.currentQuestion];
+  if (!question) return;
+  const answers = room.answers[String(room.currentQuestion)] ?? {};
+  room.players = room.players.map((player) => {
+    const submission = answers[player.id];
+    if (!submission) return player;
+    const earned = scoreAnswer(
+      submission.choice === question.answer,
+      submission.timeMs,
+      room.timerSeconds,
+    );
+    return { ...player, score: player.score + earned };
+  });
+  room.state = "revealing";
+}
+
+/** If the players still here have all answered, don't make them wait out the timer. */
+export function revealIfEveryoneAnswered(room: RoomDoc) {
+  if (room.state === "playing" && allPlayersAnswered(room)) revealCurrentQuestion(room);
+}
+
+export function recordAnswer(
+  room: Room,
+  playerId: string,
+  payload: { choice: string; timeMs: number },
+) {
+  const key = String(room.currentQuestion);
+  room.answers[key] ??= {};
+  room.answers[key][playerId] = payload;
+}
+
+// ---- Deadlines: what timers used to do, applied whenever anyone touches the room ----
+
+export type DeadlineResult = {
+  changed: boolean;
+  /** set when the room has to close */
+  closed?: string;
+  generationFailed?: boolean;
+};
+
+export function applyDeadlines(room: RoomDoc, now: number): DeadlineResult {
+  const result: DeadlineResult = { changed: false };
+  for (const [playerId, until] of Object.entries(room.awayUntil)) {
+    if (until > now) continue;
+    result.changed = true;
+    if (removePlayer(room, playerId) === "closed") {
+      return { changed: true, closed: "The host left. Room closed." };
+    }
+  }
+  if (room.state === "playing" && now >= questionDeadline(room)) {
+    revealCurrentQuestion(room); // unanswered players score 0
+    result.changed = true;
+  }
+  if (room.state === "generating" && now - room.generatingSince >= GENERATION_TIMEOUT_MS) {
+    stopGenerating(room);
+    result.changed = true;
+    result.generationFailed = true;
+  }
+  return result;
+}
+
+/** The next moment applyDeadlines would change something, or null. */
+export function nextDue(room: RoomDoc): number | null {
+  const times = Object.values(room.awayUntil);
+  if (room.state === "playing") times.push(questionDeadline(room));
+  if (room.state === "generating") times.push(room.generatingSince + GENERATION_TIMEOUT_MS);
+  return times.length ? Math.min(...times) : null;
+}
+
+// ---- What phones see ----
+
+export function publicRoom(room: RoomDoc): Room {
+  const {
+    sockets: _sockets,
+    awayUntil: _away,
+    tokens: _tokens,
+    generationId: _generationId,
+    generatingSince: _since,
+    ...rest
+  } = room;
+  const answeredCount = getAnsweredCount(room);
+  if (room.state !== "playing") return { ...rest, answeredCount };
+  return {
+    ...rest,
+    answeredCount,
+    questions: room.questions.map((question) => ({ ...question, answer: "" })),
+    answers: {},
+  };
+}

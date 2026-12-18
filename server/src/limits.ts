@@ -1,7 +1,9 @@
 import { createHash, timingSafeEqual } from "crypto";
+import { GENERATION_TIMEOUT_MS } from "./game";
+import type { Store } from "./store";
 
-// Spend guards. Every game start calls the AI, so these cap what a stranger
-// with the link can cost. All settable by env var; read once at startup.
+// Spend guards. Every game start calls the AI, so these cap what a stranger with
+// the link can cost. Counts live in the store, so they hold across server copies.
 
 function envInt(name: string, fallback: number): number {
   const value = Number(process.env[name]);
@@ -29,91 +31,53 @@ export function pinRequired(): boolean {
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
-const pinFailures = new Map<string, number[]>();
-
-function recentFailures(address: string, now: number): number[] {
-  const kept = (pinFailures.get(address) ?? []).filter(
-    (at) => now - at < PIN_LOCKOUT_MS,
-  );
-  if (kept.length) pinFailures.set(address, kept);
-  else pinFailures.delete(address);
-  return kept;
-}
-
-export type PinCheck = { ok: true } | { ok: false; message: string };
+export type Check = { ok: true } | { ok: false; message: string };
 
 /** Checks a host PIN, with a lockout after repeated wrong tries from one address. */
-export function checkHostPin(
+export async function checkHostPin(
+  store: Store,
   pin: string | undefined,
   address: string,
   now = Date.now(),
-): PinCheck {
+): Promise<Check> {
   if (!pinRequired()) return { ok: true };
-  if (recentFailures(address, now).length >= MAX_PIN_FAILURES) {
-    return {
-      ok: false,
-      message: "Too many wrong PINs. Try again in 10 minutes.",
-    };
+  if ((await store.countEvents("pin", address, now - PIN_LOCKOUT_MS)) >= MAX_PIN_FAILURES) {
+    return { ok: false, message: "Too many wrong PINs. Try again in 10 minutes." };
   }
   const given = (pin ?? "").trim();
   if (given && timingSafeEqual(digest(given), digest(hostPin()))) {
-    pinFailures.delete(address);
+    await store.clearEvents("pin", address);
     return { ok: true };
   }
-  if (given) pinFailures.set(address, [...recentFailures(address, now), now]);
+  if (given) await store.addEvent("pin", address, now);
   return {
     ok: false,
     message: given ? "Wrong host PIN." : "Enter the host PIN to start a game.",
   };
 }
 
-const gameStarts: number[] = [];
-let activeGenerations = 0;
-
-export type StartCheck = { ok: true; release: () => void } | { ok: false; message: string };
-
-/** Reserves a generation slot. Call release() when the AI call finishes. */
-export function reserveGeneration(now = Date.now()): StartCheck {
-  while (gameStarts.length && now - gameStarts[0] >= HOUR_MS) gameStarts.shift();
-  if (activeGenerations >= MAX_ACTIVE_GENERATIONS) {
-    return {
-      ok: false,
-      message: "Other games are being made right now. Try again in a minute.",
-    };
+/** Whether another game may start now. Call recordGameStart when it does. */
+export async function canStartGame(store: Store, now = Date.now()): Promise<Check> {
+  if ((await store.countGenerating(now - GENERATION_TIMEOUT_MS)) >= MAX_ACTIVE_GENERATIONS) {
+    return { ok: false, message: "Other games are being made right now. Try again in a minute." };
   }
-  if (gameStarts.length >= MAX_GAMES_PER_HOUR) {
-    return {
-      ok: false,
-      message: "This server hit its game limit for the hour. Try again later.",
-    };
+  if ((await store.countEvents("game", "all", now - HOUR_MS)) >= MAX_GAMES_PER_HOUR) {
+    return { ok: false, message: "This server hit its game limit for the hour. Try again later." };
   }
-  gameStarts.push(now);
-  activeGenerations += 1;
-  let released = false;
-  return {
-    ok: true,
-    release: () => {
-      if (released) return;
-      released = true;
-      activeGenerations -= 1;
-    },
-  };
+  return { ok: true };
+}
+
+export async function recordGameStart(store: Store, now = Date.now()) {
+  await store.addEvent("game", "all", now);
 }
 
 export function clampQuestionCount(count: number): number {
   return Math.min(count, MAX_QUESTIONS);
 }
 
-/** Best guess at the caller's address; Railway puts the real one in x-forwarded-for. */
+/** Best guess at the caller's address; hosts put the real one in x-forwarded-for. */
 export function clientAddress(headers: Record<string, unknown>, fallback: string): string {
   const forwarded = headers["x-forwarded-for"];
   const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded) as string | undefined;
   return first?.split(",")[0]?.trim() || fallback;
-}
-
-/** Test hook: forget counters between scenarios. */
-export function resetLimits() {
-  pinFailures.clear();
-  gameStarts.length = 0;
-  activeGenerations = 0;
 }

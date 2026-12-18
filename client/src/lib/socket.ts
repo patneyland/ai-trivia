@@ -5,6 +5,7 @@ import type {
   RoomJoinedPayload,
   ServerConfig,
 } from "@trivia/shared";
+import { SOCKET_PATH } from "@trivia/shared";
 
 const url =
   import.meta.env.VITE_SOCKET_URL ||
@@ -12,6 +13,9 @@ const url =
 
 export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(url, {
   autoConnect: true,
+  path: SOCKET_PATH,
+  // Vercel only supports WebSocket; Socket.IO would otherwise start with long-polling.
+  transports: ["websocket"],
 });
 
 /** Latest server_config, so the host screen knows whether to ask for a PIN. */

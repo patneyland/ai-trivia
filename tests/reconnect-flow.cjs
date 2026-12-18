@@ -16,12 +16,8 @@ pipeline.generateQuestions = async (interests, count) =>
     options: ["Mars", "Jupiter", "Venus", "Mercury"],
     answer: "Mars",
   }));
-const { registerSocketHandlers } = require("../server/dist/socket-handlers");
-const manager = require("../server/dist/room-manager");
-
-const server = createServer();
-const io = new Server(server, { cors: { origin: true } });
-io.on("connection", (socket) => registerSocketHandlers(io, socket));
+const { startServer } = require("./harness.cjs");
+let app;
 
 function event(socket, name, predicate = () => true, ms = 3000) {
   return new Promise((resolve, reject) => {
@@ -41,8 +37,8 @@ function event(socket, name, predicate = () => true, ms = 3000) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function run() {
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${server.address().port}`;
+  app = await startServer();
+  const { url, store } = app;
   const clients = [];
   async function client() {
     const socket = connect(url, { transports: ["websocket"], forceNew: true });
@@ -54,7 +50,7 @@ async function run() {
     new Promise((resolve) => socket.emit("submit_answer", payload, resolve));
   const roomUpdate = (socket, check) =>
     event(socket, "room_updated", ({ room }) => check(room)).then((d) => d.room);
-  const live = (code) => manager.getRoomByCode(code);
+  const live = (code) => store.getRoom(code);
 
   try {
     // --- Set up: host + Ada + Ben, game running ---
@@ -129,7 +125,7 @@ async function run() {
     update = roomUpdate(ben, (r) => r.hostConnected === false);
     host.disconnect();
     room = await update;
-    assert.ok(live(code), "room still exists while host is away");
+    assert.ok(await live(code), "room still exists while host is away");
     host = await client();
     joined = event(host, "room_joined");
     host.emit("rejoin_room", { sessionToken: hostJoin.sessionToken });
@@ -170,14 +166,14 @@ async function run() {
     ada.emit("join_room", { code: code2, playerName: "Ada" });
     await joined;
     await update;
-    assert.equal(live(code2).players.length, 1);
+    assert.equal((await live(code2)).players.length, 1);
 
     // --- 8. Host stays away past the grace period: room closes, players told ---
     const closed = event(ada, "session_expired", () => true, 3000);
     host2.disconnect();
     await closed;
     await sleep(50);
-    assert.equal(live(code2), null, "room deleted after host grace");
+    assert.equal(await live(code2), null, "room deleted after host grace");
 
     // --- 9. Host ends the game on purpose: closes immediately ---
     const benExpiredAgain = await client();
@@ -187,20 +183,18 @@ async function run() {
     const ended = event(benExpiredAgain, "session_expired");
     host.emit("leave_room");
     await ended;
-    assert.equal(live(code), null);
+    assert.equal(await live(code), null);
 
     console.log(
       "PASS sleep keeps seat, early reveal without the sleeper, rejoin keeps id and score, bad token refused, host away and back, grace removal, explicit leave, no ghost on new join, host grace closes room, host ends game.",
     );
   } finally {
     for (const socket of clients) socket.disconnect();
-    await new Promise((resolve) => io.close(resolve));
-    server.close();
+    await app.stop();
   }
 }
 run().catch((error) => {
   console.error(error);
   process.exitCode = 1;
-  io.close();
-  server.close();
+  if (app) app.stop();
 });

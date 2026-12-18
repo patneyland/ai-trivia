@@ -23,11 +23,9 @@ pipeline.generateQuestions = async (interests, count, progress) => {
     answer: "Mars",
   }));
 };
-const { registerSocketHandlers } = require("../server/dist/socket-handlers");
-const manager = require("../server/dist/room-manager");
-const server = createServer();
-const io = new Server(server, { cors: { origin: true } });
-io.on("connection", (socket) => registerSocketHandlers(io, socket));
+const { startServer } = require("./harness.cjs");
+let app;
+const { getAnsweredCount } = require("../server/dist/game");
 function event(socket, name, predicate = () => true) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -44,18 +42,13 @@ function event(socket, name, predicate = () => true) {
   });
 }
 async function run() {
-  await new Promise((resolve) =>
-    server.listen(
-      process.argv.includes("--serve") ? 3000 : 0,
-      "127.0.0.1",
-      resolve,
-    ),
-  );
   if (process.argv.includes("--serve")) {
+    await startServer({ port: 3000 });
     console.log("Local fixture server on port 3000. No AI calls.");
     return;
   }
-  const url = `http://127.0.0.1:${server.address().port}`;
+  app = await startServer();
+  const { url, store } = app;
   const clients = [];
   async function client() {
     const socket = connect(url, { transports: ["websocket"], forceNew: true });
@@ -147,7 +140,7 @@ async function run() {
       accepted: true,
       choice: "Mars",
     });
-    assert.equal(manager.getRoomByCode(room.code).players[0].score, firstScore);
+    assert.equal((await store.getRoom(room.code)).players[0].score, firstScore);
     playing = event(
       host,
       "room_updated",
@@ -156,11 +149,10 @@ async function run() {
     host.emit("next_question");
     room = (await playing).room;
     assert.equal((await submit(a, payload)).accepted, false);
-    assert.equal(manager.getAnsweredCount(manager.getRoomByCode(room.code)), 0);
+    assert.equal(getAnsweredCount(await store.getRoom(room.code)), 0);
     // Exercise the actual timer callback with a shorter test-only duration.
-    const internal = manager.getRoomByCode(room.code);
-    manager.clearTimer(room.code);
-    internal.timerSeconds = 0.02;
+    // Rooms are data now: shorten the timer in the store, the ticker does the rest.
+    await store.withRoom(room.code, (r) => { r.timerSeconds = 0.02; });
     // Return to reveal then next question so the production handler owns this short timer.
     revealed = event(
       host,
@@ -184,7 +176,7 @@ async function run() {
     room = (await revealed).room;
     assert.equal(room.currentQuestion, 2);
     assert.equal(room.answeredCount, 0);
-    internal.timerSeconds = 20;
+    await store.withRoom(room.code, (r) => { r.timerSeconds = 20; });
     for (let index = 3; index < 5; index++) {
       playing = event(
         host,
@@ -228,13 +220,11 @@ async function run() {
     );
   } finally {
     for (const socket of clients) socket.disconnect();
-    await new Promise((resolve) => io.close(resolve));
-    server.close();
+    await app.stop();
   }
 }
 run().catch((error) => {
   console.error(error);
   process.exitCode = 1;
-  io.close();
-  server.close();
+  if (app) app.stop();
 });
