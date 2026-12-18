@@ -4,6 +4,9 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
+  "regions": [
+    "pdx1"
+  ],
   "functions": {
     "api/socket.js": {
       "includeFiles": "{prompts/**,server/dist/**,shared/dist/**,shared/package.json}",

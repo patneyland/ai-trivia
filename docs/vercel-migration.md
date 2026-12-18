@@ -37,10 +37,11 @@ would end up on copies that don't know about each other.
 
 ## Still to do
 
-1. Create a Neon project for trivia in the Neyland Solutions Neon org; enable nothing extra.
-2. Vercel project `ai-trivia` (team `neyland-solutions`) exists and deploys `main`.
-   `HOST_PIN` is set. Still to set: `DATABASE_URL` (Neon's **direct** address, not
-   `-pooler`: the adapter holds a LISTEN connection) and `OPENROUTER_API_KEY`.
+1. Done: Neon project `ai-trivia` (`quiet-breeze-09150026`, aws-us-west-2) in the
+   Neyland Solutions org. Functions run in `pdx1` next to it.
+2. Done: Vercel project `ai-trivia` (team `neyland-solutions`) deploys `main`, with
+   `HOST_PIN`, `OPENROUTER_API_KEY` and `DATABASE_URL` (Neon's **direct** address,
+   not `-pooler`: the adapter holds a LISTEN connection).
 3. Deploy a preview and play a real game on two phones plus a laptop.
 4. Move `trivia.neylandsolutions.com` from Railway to Vercel.
 5. Delete the Railway `trivia` project. (`Dockerfile` and `railway.toml` are already gone: Railway builds with Railpack, and they made Vercel misdetect the project.)
