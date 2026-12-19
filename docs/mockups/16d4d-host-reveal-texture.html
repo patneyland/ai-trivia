@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>D4d rays, glow + confetti - Reveal</title><link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Anton&family=Press+Start+2P&display=swap" rel="stylesheet"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --violet:hsl(262 83% 68%); --violet-d:hsl(262 62% 46%); --violet-dd:hsl(262 60% 30%);
+  --pink:hsl(326 100% 74%); --pink-d:hsl(326 80% 52%);
+  --yellow:hsl(42 100% 50%); --yellow-d:hsl(36 100% 40%);
+  --red:hsl(348 90% 56%); --red-d:hsl(348 75% 40%);
+  --blue:hsl(211 100% 48%); --blue-d:hsl(214 90% 34%);
+  --green:hsl(145 72% 36%); --green-d:hsl(145 75% 24%);
+  --green-hi:hsl(141 71% 48%);
+  --ink:hsl(260 50% 10%);
+  --night:hsl(258 62% 14%); --night-2:hsl(262 58% 22%);
+  --pat:hsl(188 95% 45%); --lauren:hsl(326 100% 66%); --kelly:hsl(24 100% 56%);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#0b0618}
+body{font-family:Nunito,system-ui,sans-serif;color:#fff;display:flex;align-items:center;justify-content:center}
+.display{font-family:Fredoka,system-ui,sans-serif}
+.frame{position:relative;overflow:hidden;transform-origin:center center;flex:none}
+.tv{width:1920px;height:1080px}
+.phone{width:390px;height:844px}
+
+/* stage background (direction A) */
+.stageA{background:
+  radial-gradient(900px 700px at 8% 110%, hsl(326 100% 60% / .55), transparent 60%),
+  radial-gradient(800px 640px at 100% -10%, hsl(211 100% 55% / .45), transparent 60%),
+  radial-gradient(1200px 900px at 60% 40%, hsl(262 70% 34%), transparent 70%),
+  var(--night);}
+.rays{position:absolute;inset:-40%;background:repeating-conic-gradient(from 0deg at 50% 50%, hsl(0 0% 100% / .035) 0 6deg, transparent 6deg 18deg);pointer-events:none;animation:spin 120s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:Fredoka;font-weight:600;color:#fff;flex:none;position:relative;
+  box-shadow:inset 0 -6px 0 rgb(0 0 0 / .18), 0 0 0 4px rgb(255 255 255 / .9)}
+.av.pat{background:var(--pat)} .av.lauren{background:var(--lauren)} .av.kelly{background:var(--kelly)}
+.av .tick{position:absolute;right:-6px;bottom:-6px;border-radius:50%;background:var(--green-hi);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px var(--night)}
+.face{position:absolute;inset:0}
+
+.chip{display:inline-flex;align-items:center;gap:14px;border-radius:999px;font-family:Fredoka;font-weight:600}
+.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+
+/* answer tiles */
+.tile{position:relative;border-radius:28px;display:flex;align-items:center;gap:28px;font-family:Fredoka;font-weight:600;color:#fff}
+.tile.red{background:var(--red);box-shadow:0 12px 0 var(--red-d)}
+.tile.blue{background:var(--blue);box-shadow:0 12px 0 var(--blue-d)}
+.tile.yellow{background:var(--yellow);box-shadow:0 12px 0 var(--yellow-d);color:var(--ink)}
+.tile.green{background:var(--green);box-shadow:0 12px 0 var(--green-d)}
+.shape{flex:none;display:flex;align-items:center;justify-content:center;border-radius:20px;background:rgb(0 0 0 / .16)}
+
+/* confetti */
+.confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.confetti i{position:absolute;top:-40px;display:block;animation:fall linear infinite}
+@keyframes fall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(1200px) rotate(720deg)}}
+.phone .confetti i{animation-name:fallp}
+@keyframes fallp{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(950px) rotate(720deg)}}
+
+.tk{position:absolute;left:0;right:0;top:0;height:76px;display:flex;align-items:center;gap:34px;padding:0 48px;font-family:'Archivo Black';font-size:28px;letter-spacing:2px;white-space:nowrap}
+.tk .who{margin-left:auto;display:flex;gap:14px;align-items:center}
+.tk .who .av .tick{box-shadow:none}
+
+.bg{position:absolute;inset:0;background:hsl(228 92% 52%)}
+.tk{background:#0d0a1a;color:#fff} .tk b{color:hsl(326 100% 70%)}
+.q{position:absolute;left:48px;right:370px;top:112px;font-family:'Archivo Black';font-size:60px;line-height:1.05;color:#fff;letter-spacing:-1px}
+.q .no{color:hsl(42 100% 55%);margin-right:18px}
+.pick{position:absolute;left:48px;top:330px;display:flex;align-items:center;gap:14px;font-family:'Archivo Black';font-size:28px;color:hsl(228 100% 88%);text-transform:uppercase;letter-spacing:1px}
+.clock{position:absolute;right:48px;top:110px;width:280px;height:262px;background:hsl(326 100% 64%);color:#0d0a1a;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.clock .n{font-family:'Archivo Black';font-size:160px;line-height:.9;letter-spacing:-6px}
+.clock .l{font-family:'Archivo Black';font-size:22px;letter-spacing:4px}
+.clock .bar{position:absolute;left:0;bottom:0;height:18px;width:62%;background:#0d0a1a}
+.grid{position:absolute;left:48px;right:48px;top:410px;bottom:48px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.blk{position:relative;display:flex;align-items:flex-end;padding:0 36px 32px;font-family:'Archivo Black';font-size:60px;letter-spacing:-.5px}
+.blk .sm{position:absolute;left:36px;top:26px;font-size:36px;letter-spacing:0;padding:2px 12px;border:4px solid currentColor}
+.k0{background:hsl(8 96% 60%);color:#0d0a1a} .k1{background:hsl(42 100% 55%);color:#0d0a1a} .k2{background:hsl(262 90% 80%);color:#0d0a1a} .k3{background:#fff;color:#0d0a1a}
+/* reveal */
+.rq{position:absolute;left:48px;width:1150px;top:110px;font-family:'Archivo Black';font-size:38px;line-height:1.1;color:#fff}
+.rgrid{position:absolute;left:48px;width:1190px;top:262px;bottom:48px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1.55fr 1fr;gap:18px}
+.blk.win{grid-column:1 / span 3;font-size:70px;background:#0d0a1a;color:#fff}
+.blk.out{background:transparent;border:5px solid hsl(228 100% 72%);color:hsl(228 100% 88%);font-size:34px;padding:0 20px 22px;white-space:nowrap}
+.blk.out .sm{left:20px;top:18px;font-size:24px;border-width:3px}
+.blk .c{position:absolute;right:30px;top:24px;display:flex;align-items:center;gap:10px;font-size:40px}
+.blk.out .c{right:18px;top:16px;font-size:30px}
+.stamp{font-size:24px;letter-spacing:3px;background:hsl(42 100% 55%);color:#0d0a1a;padding:6px 14px;margin-right:8px}
+.story{position:absolute;right:48px;top:110px;width:600px;height:610px;background:hsl(8 96% 60%);color:#0d0a1a;padding:40px 42px}
+.story .k{font-family:'Archivo Black';font-size:26px;letter-spacing:3px;background:#0d0a1a;color:hsl(8 96% 66%);display:inline-block;padding:6px 16px}
+.story p{font-family:'Archivo Black';font-size:42px;line-height:1.16;margin-top:24px}
+.story .src{position:absolute;left:42px;right:42px;bottom:32px;border-top:4px solid currentColor;padding-top:14px;font-weight:900;font-size:22px;display:flex;flex-direction:column;gap:8px}
+.story .src .w{display:flex;align-items:center;gap:10px;font-family:'Archivo Black';font-size:25px}
+.pts{position:absolute;right:48px;width:600px;top:742px;bottom:48px;display:flex;flex-direction:column;justify-content:space-between}
+.pr{display:flex;align-items:center;gap:18px;border-bottom:3px solid hsl(228 100% 68%);padding-bottom:8px;color:#fff}
+.pr .nm{font-family:'Archivo Black';font-size:34px;flex:1} .pr .tm{font-weight:900;font-size:20px;opacity:.75}
+.pr .g{font-family:'Archivo Black';font-size:50px;color:hsl(42 100% 58%);width:160px;text-align:right} .pr .g.z{color:hsl(228 60% 75%)}
+
+.glow{position:absolute;inset:0;background:
+  radial-gradient(900px 700px at 4% 108%, hsl(326 100% 64% / .42), transparent 62%),
+  radial-gradient(900px 640px at 100% -8%, hsl(195 100% 70% / .38), transparent 62%),
+  radial-gradient(1100px 800px at 55% 45%, hsl(232 100% 62% / .5), transparent 70%)}
+.rays{position:absolute;inset:-40%;background:repeating-conic-gradient(from 0deg at 50% 50%, hsl(0 0% 100% / .06) 0 6deg, transparent 6deg 18deg);animation:spin 120s linear infinite}
+
+.specks{position:absolute;inset:0}
+.specks i{position:absolute;display:block}
+.blk.out{background:hsl(228 92% 45% / .72)}</style></head>
+<body><div class="frame tv"><div class="bg"></div><div class="glow"></div><div class="rays"></div><div class="specks"><i style="left:6px;top:447px;width:21px;height:9px;background:#fff;border-radius:2px;transform:rotate(77deg)"></i><i style="left:830px;top:1065px;width:17px;height:7px;background:hsl(262 90% 82%);border-radius:2px;transform:rotate(111deg)"></i><i style="left:1890px;top:463px;width:21px;height:9px;background:hsl(326 100% 70%);border-radius:2px;transform:rotate(150deg)"></i><i style="left:1867px;top:83px;width:9px;height:9px;background:hsl(326 100% 70%);transform:rotate(99deg)"></i><i style="left:1183px;top:259px;transform:rotate(113deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(42 100% 58%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:467px;top:247px;width:21px;height:9px;background:hsl(42 100% 58%);border-radius:2px;transform:rotate(140deg)"></i><i style="left:1384px;top:108px;width:15px;height:6px;background:hsl(42 100% 58%);border-radius:2px;transform:rotate(162deg)"></i><i style="left:263px;top:221px;width:18px;height:8px;background:hsl(262 90% 82%);border-radius:2px;transform:rotate(17deg)"></i><i style="left:1245px;top:205px;width:23px;height:10px;background:#fff;border-radius:2px;transform:rotate(170deg)"></i><i style="left:1180px;top:260px;width:13px;height:13px;background:hsl(262 90% 82%);transform:rotate(36deg)"></i><i style="left:443px;top:1034px;width:17px;height:7px;background:#fff;border-radius:2px;transform:rotate(56deg)"></i><i style="left:1887px;top:187px;width:13px;height:13px;background:hsl(326 100% 70%);border-radius:50%;transform:rotate(117deg)"></i><i style="left:1257px;top:122px;transform:rotate(127deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(8 96% 62%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1200px;top:1033px;width:17px;height:7px;background:hsl(326 100% 70%);border-radius:2px;transform:rotate(7deg)"></i><i style="left:172px;top:254px;transform:rotate(54deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1339px;top:99px;width:18px;height:7px;background:#fff;border-radius:2px;transform:rotate(104deg)"></i><i style="left:854px;top:1061px;transform:rotate(27deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1252px;top:152px;width:13px;height:13px;background:hsl(262 90% 82%);transform:rotate(162deg)"></i><i style="left:1194px;top:252px;width:22px;height:9px;background:hsl(8 96% 62%);border-radius:2px;transform:rotate(89deg)"></i><i style="left:1508px;top:91px;width:13px;height:6px;background:hsl(8 96% 62%);border-radius:2px;transform:rotate(31deg)"></i><i style="left:346px;top:1045px;width:24px;height:10px;background:#fff;border-radius:2px;transform:rotate(159deg)"></i><i style="left:771px;top:256px;transform:rotate(121deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1883px;top:373px;width:12px;height:12px;background:hsl(42 100% 58%);border-radius:50%;transform:rotate(43deg)"></i><i style="left:1888px;top:453px;width:14px;height:14px;background:hsl(262 90% 82%);transform:rotate(6deg)"></i><i style="left:1893px;top:310px;width:11px;height:11px;background:hsl(262 90% 82%);border-radius:50%;transform:rotate(88deg)"></i><i style="left:569px;top:1035px;width:20px;height:8px;background:hsl(262 90% 82%);border-radius:2px;transform:rotate(34deg)"></i><i style="left:1261px;top:89px;transform:rotate(173deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(8 96% 62%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1464px;top:99px;width:15px;height:6px;background:#fff;border-radius:2px;transform:rotate(36deg)"></i><i style="left:1267px;top:308px;width:22px;height:9px;background:hsl(262 90% 82%);border-radius:2px;transform:rotate(45deg)"></i><i style="left:700px;top:222px;transform:rotate(160deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(8 96% 62%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1894px;top:404px;width:13px;height:13px;background:hsl(262 90% 82%);transform:rotate(148deg)"></i><i style="left:46px;top:288px;width:12px;height:12px;background:hsl(262 90% 82%);border-radius:50%;transform:rotate(176deg)"></i><i style="left:976px;top:1040px;transform:rotate(69deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(262 90% 82%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:623px;top:255px;width:12px;height:12px;background:#fff;border-radius:50%;transform:rotate(53deg)"></i><i style="left:1489px;top:84px;width:12px;height:12px;background:hsl(8 96% 62%);transform:rotate(8deg)"></i><i style="left:377px;top:252px;width:21px;height:9px;background:hsl(8 96% 62%);border-radius:2px;transform:rotate(74deg)"></i><i style="left:4px;top:959px;width:14px;height:14px;background:hsl(262 90% 82%);border-radius:50%;transform:rotate(16deg)"></i><i style="left:387px;top:258px;transform:rotate(95deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:29px;top:369px;transform:rotate(75deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(262 90% 82%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1263px;top:473px;transform:rotate(106deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(8 96% 62%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1142px;top:247px;width:22px;height:9px;background:hsl(262 90% 82%);border-radius:2px;transform:rotate(68deg)"></i><i style="left:1189px;top:242px;width:9px;height:9px;background:hsl(262 90% 82%);transform:rotate(62deg)"></i><i style="left:977px;top:258px;width:24px;height:10px;background:hsl(326 100% 70%);border-radius:2px;transform:rotate(176deg)"></i><i style="left:1094px;top:226px;width:14px;height:6px;background:#fff;border-radius:2px;transform:rotate(90deg)"></i><i style="left:848px;top:1032px;width:14px;height:6px;background:hsl(326 100% 70%);border-radius:2px;transform:rotate(177deg)"></i><i style="left:1554px;top:98px;width:12px;height:12px;background:hsl(42 100% 58%);border-radius:50%;transform:rotate(9deg)"></i><i style="left:512px;top:1058px;transform:rotate(124deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(326 100% 70%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:48px;top:614px;width:14px;height:14px;background:hsl(42 100% 58%);border-radius:50%;transform:rotate(6deg)"></i><i style="left:972px;top:240px;width:14px;height:14px;background:#fff;transform:rotate(94deg)"></i><i style="left:1264px;top:295px;width:12px;height:12px;background:hsl(42 100% 58%);transform:rotate(144deg)"></i><i style="left:2px;top:95px;width:15px;height:6px;background:hsl(8 96% 62%);border-radius:2px;transform:rotate(169deg)"></i><i style="left:97px;top:223px;width:10px;height:10px;background:hsl(8 96% 62%);transform:rotate(51deg)"></i><i style="left:294px;top:1035px;width:9px;height:9px;background:hsl(262 90% 82%);border-radius:50%;transform:rotate(78deg)"></i><i style="left:34px;top:325px;width:17px;height:7px;background:hsl(262 90% 82%);border-radius:2px;transform:rotate(148deg)"></i><i style="left:842px;top:1053px;transform:rotate(64deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(262 90% 82%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:1238px;top:265px;width:11px;height:11px;background:#fff;transform:rotate(146deg)"></i><i style="left:1890px;top:548px;width:19px;height:8px;background:hsl(8 96% 62%);border-radius:2px;transform:rotate(15deg)"></i><i style="left:1248px;top:80px;width:13px;height:13px;background:hsl(8 96% 62%);transform:rotate(80deg)"></i><i style="left:1236px;top:82px;width:10px;height:10px;background:hsl(326 100% 70%);border-radius:50%;transform:rotate(102deg)"></i><i style="left:182px;top:255px;width:20px;height:8px;background:hsl(8 96% 62%);border-radius:2px;transform:rotate(130deg)"></i><i style="left:17px;top:1060px;width:14px;height:14px;background:hsl(8 96% 62%);border-radius:50%;transform:rotate(99deg)"></i><i style="left:274px;top:1047px;width:22px;height:9px;background:hsl(8 96% 62%);border-radius:2px;transform:rotate(13deg)"></i><i style="left:44px;top:940px;width:17px;height:7px;background:#fff;border-radius:2px;transform:rotate(48deg)"></i><i style="left:832px;top:237px;width:11px;height:11px;background:hsl(42 100% 58%);transform:rotate(15deg)"></i><i style="left:1515px;top:84px;transform:rotate(113deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:830px;top:1063px;transform:rotate(93deg)"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 7 Q 6 1 10 7 T 18 7 T 26 7" fill="none" stroke="hsl(42 100% 58%)" stroke-width="3.5" stroke-linecap="round"/></svg></i><i style="left:205px;top:241px;width:14px;height:14px;background:hsl(262 90% 82%);border-radius:50%;transform:rotate(41deg)"></i><i style="left:17px;top:939px;width:9px;height:9px;background:hsl(42 100% 58%);transform:rotate(2deg)"></i><i style="left:562px;top:1047px;width:11px;height:11px;background:hsl(8 96% 62%);border-radius:50%;transform:rotate(6deg)"></i><i style="left:241px;top:1053px;width:12px;height:12px;background:hsl(326 100% 70%);transform:rotate(87deg)"></i><i style="left:1877px;top:91px;width:24px;height:10px;background:hsl(42 100% 58%);border-radius:2px;transform:rotate(177deg)"></i><i style="left:1830px;top:81px;width:20px;height:8px;background:hsl(42 100% 58%);border-radius:2px;transform:rotate(140deg)"></i><i style="left:1252px;top:602px;width:19px;height:8px;background:hsl(42 100% 58%);border-radius:2px;transform:rotate(43deg)"></i><i style="left:1118px;top:259px;width:23px;height:10px;background:hsl(42 100% 58%);border-radius:2px;transform:rotate(148deg)"></i><i style="left:354px;top:1047px;width:12px;height:12px;background:hsl(262 90% 82%);border-radius:50%;transform:rotate(62deg)"></i></div>
+<div class="tk"><span>AI TRIVIA NIGHT</span><b>&#9679;</b><span>QUESTION 3 OF 10</span><b>&#9679;</b><span>THE OFFICE</span></div>
+<div class="rq">What is the name of the convicted Scranton Strangler whose face was never shown on screen?</div>
+<div class="rgrid"><div class="blk win"><div class="sm">01</div><div class="c"><span class="stamp">CORRECT</span><div class="av pat" style="width:56px;height:56px;font-size:28px;box-shadow:0 0 0 5px #fff">P</div><div class="av lauren" style="width:56px;height:56px;font-size:28px;box-shadow:0 0 0 5px #fff">L</div>2</div>George Howard Skub</div><div class="blk out"><div class="sm">02</div><div class="c"><div class="av kelly" style="width:44px;height:44px;font-size:22px;box-shadow:0 0 0 5px hsl(228 100% 80%)">K</div>1</div>Toby Flenderson</div><div class="blk out"><div class="sm">03</div><div class="c">0</div>Creed Bratton</div><div class="blk out"><div class="sm">04</div><div class="c">0</div>Robert California</div></div>
+<div class="story"><div class="k">THE STORY BEHIND IT</div><p>Toby served on the jury that convicted him, and spent seasons insisting they got the wrong guy. The Strangler is never shown.</p><div class="src"><div class="w"><div class="av pat" style="width:40px;height:40px;font-size:20px;box-shadow:none">P</div>Pat's pick: The Office</div><div>Source: The Office Wiki, “Scranton Strangler”</div></div></div>
+<div class="pts"><div class="pr"><div class="av pat" style="width:56px;height:56px;font-size:28px;box-shadow:0 0 0 5px #fff">P</div><div class="nm">Pat</div><div class="tm">1.9s</div><div class="g ">+820</div></div><div class="pr"><div class="av lauren" style="width:56px;height:56px;font-size:28px;box-shadow:0 0 0 5px #fff">L</div><div class="nm">Lauren</div><div class="tm">4.2s</div><div class="g ">+640</div></div><div class="pr"><div class="av kelly" style="width:56px;height:56px;font-size:28px;box-shadow:0 0 0 5px #fff">K</div><div class="nm">Kelly</div><div class="tm">6.0s</div><div class="g z">+0</div></div></div></div><script>
+(function(){var f=document.querySelector('.frame');if(location.hash=='#shot'){document.body.style.cssText='display:block';return;}function fit(){var s=Math.min(innerWidth/f.offsetWidth,innerHeight/f.offsetHeight);f.style.transform='scale('+s+')';}
+addEventListener('resize',fit);fit();})();
+</script></body></html>

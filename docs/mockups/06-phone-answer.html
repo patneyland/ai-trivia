@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phone - Answer</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --violet:hsl(262 83% 68%); --violet-d:hsl(262 62% 46%); --violet-dd:hsl(262 60% 30%);
+  --pink:hsl(326 100% 74%); --pink-d:hsl(326 80% 52%);
+  --yellow:hsl(42 100% 50%); --yellow-d:hsl(36 100% 40%);
+  --red:hsl(348 90% 56%); --red-d:hsl(348 75% 40%);
+  --blue:hsl(211 100% 48%); --blue-d:hsl(214 90% 34%);
+  --green:hsl(145 72% 36%); --green-d:hsl(145 75% 24%);
+  --green-hi:hsl(141 71% 48%);
+  --ink:hsl(260 50% 10%);
+  --night:hsl(258 62% 14%); --night-2:hsl(262 58% 22%);
+  --pat:hsl(188 95% 45%); --lauren:hsl(326 100% 66%); --kelly:hsl(24 100% 56%);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#0b0618}
+body{font-family:Nunito,system-ui,sans-serif;color:#fff;display:flex;align-items:center;justify-content:center}
+.display{font-family:Fredoka,system-ui,sans-serif}
+.frame{position:relative;overflow:hidden;transform-origin:center center;flex:none}
+.tv{width:1920px;height:1080px}
+.phone{width:390px;height:844px}
+
+/* stage background (direction A) */
+.stageA{background:
+  radial-gradient(900px 700px at 8% 110%, hsl(326 100% 60% / .55), transparent 60%),
+  radial-gradient(800px 640px at 100% -10%, hsl(211 100% 55% / .45), transparent 60%),
+  radial-gradient(1200px 900px at 60% 40%, hsl(262 70% 34%), transparent 70%),
+  var(--night);}
+.rays{position:absolute;inset:-40%;background:repeating-conic-gradient(from 0deg at 50% 50%, hsl(0 0% 100% / .035) 0 6deg, transparent 6deg 18deg);pointer-events:none;animation:spin 120s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:Fredoka;font-weight:600;color:#fff;flex:none;position:relative;
+  box-shadow:inset 0 -6px 0 rgb(0 0 0 / .18), 0 0 0 4px rgb(255 255 255 / .9)}
+.av.pat{background:var(--pat)} .av.lauren{background:var(--lauren)} .av.kelly{background:var(--kelly)}
+.av .tick{position:absolute;right:-6px;bottom:-6px;border-radius:50%;background:var(--green-hi);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px var(--night)}
+.face{position:absolute;inset:0}
+
+.chip{display:inline-flex;align-items:center;gap:14px;border-radius:999px;font-family:Fredoka;font-weight:600}
+.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+
+/* answer tiles */
+.tile{position:relative;border-radius:28px;display:flex;align-items:center;gap:28px;font-family:Fredoka;font-weight:600;color:#fff}
+.tile.red{background:var(--red);box-shadow:0 12px 0 var(--red-d)}
+.tile.blue{background:var(--blue);box-shadow:0 12px 0 var(--blue-d)}
+.tile.yellow{background:var(--yellow);box-shadow:0 12px 0 var(--yellow-d);color:var(--ink)}
+.tile.green{background:var(--green);box-shadow:0 12px 0 var(--green-d)}
+.shape{flex:none;display:flex;align-items:center;justify-content:center;border-radius:20px;background:rgb(0 0 0 / .16)}
+
+/* confetti */
+.confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.confetti i{position:absolute;top:-40px;display:block;animation:fall linear infinite}
+@keyframes fall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(1200px) rotate(720deg)}}
+.phone .confetti i{animation-name:fallp}
+@keyframes fallp{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(950px) rotate(720deg)}}
+
+.pbg{position:absolute;inset:0;background:
+  radial-gradient(420px 380px at 0% 105%, hsl(326 100% 60% / .5), transparent 60%),
+  radial-gradient(380px 360px at 110% -5%, hsl(211 100% 55% / .45), transparent 60%),
+  var(--night)}
+.phd{position:absolute;left:18px;right:18px;top:18px;display:flex;align-items:center;gap:10px}
+.phd .q{font-family:Fredoka;font-weight:700;font-size:20px;background:#fff;color:var(--violet-d);border-radius:999px;padding:6px 16px;box-shadow:0 4px 0 var(--violet-dd)}
+.phd .me{margin-left:auto;display:flex;align-items:center;gap:8px;font-family:Fredoka;font-weight:600;font-size:20px}
+.phd .t{width:56px;height:56px;border-radius:50%;background:conic-gradient(var(--yellow) 0 62%, hsl(262 50% 30%) 62%);display:flex;align-items:center;justify-content:center}
+.phd .t span{width:44px;height:44px;border-radius:50%;background:var(--night);display:flex;align-items:center;justify-content:center;font-family:Fredoka;font-weight:700;font-size:24px;color:var(--yellow)}
+.pdrain{position:absolute;left:0;right:0;top:0;height:8px;background:hsl(262 60% 10%)}
+.pdrain b{display:block;height:100%;width:62%;background:var(--yellow)}
+
+.pq{position:absolute;left:20px;right:20px;top:92px;font-family:Fredoka;font-weight:600;font-size:22px;line-height:1.2}
+.ptag{display:inline-flex;align-items:center;gap:8px;font-family:Fredoka;font-weight:600;font-size:16px;background:var(--pat);color:#04252c;border-radius:999px;padding:3px 12px 3px 4px;margin-bottom:10px}
+.pgrid{position:absolute;left:16px;right:16px;bottom:22px;top:262px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:16px 14px}
+.pgrid .tile{flex-direction:column;justify-content:center;gap:14px;padding:12px;font-size:23px;line-height:1.1;text-align:center;border-radius:24px;box-shadow-offset:0}
+.pgrid .tile.red{box-shadow:0 8px 0 var(--red-d)} .pgrid .tile.blue{box-shadow:0 8px 0 var(--blue-d)}
+.pgrid .tile.yellow{box-shadow:0 8px 0 var(--yellow-d)} .pgrid .tile.green{box-shadow:0 8px 0 var(--green-d)}
+.pgrid .shape{width:76px;height:76px;border-radius:18px}
+</style></head>
+<body><div class="frame phone"><div class="pbg"></div><div class="pdrain"><b></b></div>
+<div class="phd"><div class="q">3 / 10</div><div class="me"><div class="av lauren" style="width:34px;height:34px;font-size:17px;box-shadow:0 0 0 3px #fff;font-size:18px">L</div>1,340</div><div class="t"><span>12</span></div></div>
+<div class="pq"><div class="ptag"><div class="av pat" style="width:24px;height:24px;font-size:12px;box-shadow:none;font-size:13px">P</div>Pat's pick &middot; The Office</div><div>What is the name of the convicted Scranton Strangler whose face was never shown on screen?</div></div>
+<div class="pgrid"><div class="tile red"><div class="shape"><svg viewBox="0 0 100 100" width="46" height="46" fill="#fff"><path d="M50 10 L92 86 L8 86 Z"/></svg></div>George Howard Skub</div><div class="tile blue"><div class="shape"><svg viewBox="0 0 100 100" width="46" height="46" fill="#fff"><path d="M50 4 L94 50 L50 96 L6 50 Z"/></svg></div>Toby Flenderson</div><div class="tile yellow"><div class="shape"><svg viewBox="0 0 100 100" width="46" height="46" fill="var(--ink)"><circle cx="50" cy="50" r="42"/></svg></div>Creed Bratton</div><div class="tile green"><div class="shape"><svg viewBox="0 0 100 100" width="46" height="46" fill="#fff"><rect x="12" y="12" width="76" height="76" rx="8"/></svg></div>Robert California</div></div></div><script>
+(function(){var f=document.querySelector('.frame');if(location.hash=='#shot'){document.body.style.cssText='display:block';return;}function fit(){var s=Math.min(innerWidth/f.offsetWidth,innerHeight/f.offsetHeight);f.style.transform='scale('+s+')';}
+addEventListener('resize',fit);fit();})();
+</script></body></html>

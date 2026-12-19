@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Theme E: Arcade - Reveal</title><link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Anton&family=Press+Start+2P&display=swap" rel="stylesheet"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --violet:hsl(262 83% 68%); --violet-d:hsl(262 62% 46%); --violet-dd:hsl(262 60% 30%);
+  --pink:hsl(326 100% 74%); --pink-d:hsl(326 80% 52%);
+  --yellow:hsl(42 100% 50%); --yellow-d:hsl(36 100% 40%);
+  --red:hsl(348 90% 56%); --red-d:hsl(348 75% 40%);
+  --blue:hsl(211 100% 48%); --blue-d:hsl(214 90% 34%);
+  --green:hsl(145 72% 36%); --green-d:hsl(145 75% 24%);
+  --green-hi:hsl(141 71% 48%);
+  --ink:hsl(260 50% 10%);
+  --night:hsl(258 62% 14%); --night-2:hsl(262 58% 22%);
+  --pat:hsl(188 95% 45%); --lauren:hsl(326 100% 66%); --kelly:hsl(24 100% 56%);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#0b0618}
+body{font-family:Nunito,system-ui,sans-serif;color:#fff;display:flex;align-items:center;justify-content:center}
+.display{font-family:Fredoka,system-ui,sans-serif}
+.frame{position:relative;overflow:hidden;transform-origin:center center;flex:none}
+.tv{width:1920px;height:1080px}
+.phone{width:390px;height:844px}
+
+/* stage background (direction A) */
+.stageA{background:
+  radial-gradient(900px 700px at 8% 110%, hsl(326 100% 60% / .55), transparent 60%),
+  radial-gradient(800px 640px at 100% -10%, hsl(211 100% 55% / .45), transparent 60%),
+  radial-gradient(1200px 900px at 60% 40%, hsl(262 70% 34%), transparent 70%),
+  var(--night);}
+.rays{position:absolute;inset:-40%;background:repeating-conic-gradient(from 0deg at 50% 50%, hsl(0 0% 100% / .035) 0 6deg, transparent 6deg 18deg);pointer-events:none;animation:spin 120s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:Fredoka;font-weight:600;color:#fff;flex:none;position:relative;
+  box-shadow:inset 0 -6px 0 rgb(0 0 0 / .18), 0 0 0 4px rgb(255 255 255 / .9)}
+.av.pat{background:var(--pat)} .av.lauren{background:var(--lauren)} .av.kelly{background:var(--kelly)}
+.av .tick{position:absolute;right:-6px;bottom:-6px;border-radius:50%;background:var(--green-hi);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px var(--night)}
+.face{position:absolute;inset:0}
+
+.chip{display:inline-flex;align-items:center;gap:14px;border-radius:999px;font-family:Fredoka;font-weight:600}
+.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+
+/* answer tiles */
+.tile{position:relative;border-radius:28px;display:flex;align-items:center;gap:28px;font-family:Fredoka;font-weight:600;color:#fff}
+.tile.red{background:var(--red);box-shadow:0 12px 0 var(--red-d)}
+.tile.blue{background:var(--blue);box-shadow:0 12px 0 var(--blue-d)}
+.tile.yellow{background:var(--yellow);box-shadow:0 12px 0 var(--yellow-d);color:var(--ink)}
+.tile.green{background:var(--green);box-shadow:0 12px 0 var(--green-d)}
+.shape{flex:none;display:flex;align-items:center;justify-content:center;border-radius:20px;background:rgb(0 0 0 / .16)}
+
+/* confetti */
+.confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.confetti i{position:absolute;top:-40px;display:block;animation:fall linear infinite}
+@keyframes fall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(1200px) rotate(720deg)}}
+.phone .confetti i{animation-name:fallp}
+@keyframes fallp{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(950px) rotate(720deg)}}
+
+.bgE{position:absolute;inset:0;background:radial-gradient(1200px 500px at 50% 100%, hsl(290 90% 30% / .7), transparent 70%),linear-gradient(180deg,#07031a,#12052e 60%,#1d0638)}
+.floor{position:absolute;left:-20%;right:-20%;bottom:-40px;height:420px;background:
+  repeating-linear-gradient(90deg,hsl(310 100% 60% / .55) 0 3px,transparent 3px 120px),
+  repeating-linear-gradient(0deg,hsl(310 100% 60% / .55) 0 3px,transparent 3px 60px);
+  transform:perspective(500px) rotateX(62deg);transform-origin:bottom;mask-image:linear-gradient(0deg,#000 30%,transparent)}
+.scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgb(0 0 0 / .18) 0 2px,transparent 2px 5px);pointer-events:none}
+.px{font-family:'Press Start 2P',monospace}
+.etop{position:absolute;left:64px;right:64px;top:46px;display:flex;align-items:center;gap:26px}
+.etop .lvl{font-family:'Press Start 2P';font-size:30px;color:hsl(180 100% 60%);text-shadow:0 0 14px hsl(180 100% 50%)}
+.etop .pk{display:flex;align-items:center;gap:14px;font-family:'Press Start 2P';font-size:22px;color:hsl(320 100% 75%);text-shadow:0 0 12px hsl(320 100% 55%);border:4px solid hsl(320 100% 65%);border-radius:14px;padding:10px 20px 10px 10px;box-shadow:0 0 18px hsl(320 100% 55% / .6),inset 0 0 14px hsl(320 100% 55% / .4)}
+.etop .who{margin-left:auto;display:flex;gap:16px;align-items:center}
+.etop .who .av .tick{box-shadow:0 0 0 4px #0b0420}
+.etime{position:absolute;left:64px;right:64px;top:150px;display:flex;align-items:center;gap:20px}
+.etime .l{font-family:'Press Start 2P';font-size:26px;color:hsl(55 100% 65%);text-shadow:0 0 12px hsl(55 100% 50%)}
+.segs{flex:1;display:flex;gap:8px}
+.segs i{flex:1;height:34px;border-radius:4px;background:hsl(55 100% 60%);box-shadow:0 0 12px hsl(55 100% 55% / .8)}
+.segs i.r{background:hsl(15 100% 60%);box-shadow:0 0 12px hsl(15 100% 55% / .8)}
+.segs i.o{background:hsl(260 40% 20%);box-shadow:none}
+.etime .n{font-family:'Press Start 2P';font-size:48px;color:hsl(55 100% 65%);text-shadow:0 0 16px hsl(55 100% 50%);width:110px;text-align:right}
+.eq{position:absolute;left:64px;right:64px;top:270px;font-family:Fredoka;font-weight:600;font-size:76px;line-height:1.1;color:#fff;text-shadow:0 0 22px hsl(200 100% 70% / .55)}
+.ebtns{position:absolute;left:64px;right:64px;bottom:60px;display:grid;grid-template-columns:1fr 1fr;gap:30px 40px}
+.eb{height:206px;border-radius:24px;background:rgb(10 4 30 / .82);display:flex;align-items:center;gap:30px;padding:0 34px 0 26px;font-family:Fredoka;font-weight:600;font-size:56px;color:#fff;border:5px solid var(--c);box-shadow:0 0 26px var(--g),inset 0 0 26px var(--g)}
+.eb .dome{width:124px;height:124px;border-radius:50%;flex:none;background:radial-gradient(circle at 38% 30%,#fff 0,var(--c) 28%,var(--d) 75%);box-shadow:0 8px 0 var(--d),0 0 30px var(--g);display:flex;align-items:center;justify-content:center;font-family:'Press Start 2P';font-size:40px;color:#0b0420}
+.e0{--c:hsl(180 100% 55%);--d:hsl(185 100% 28%);--g:hsl(180 100% 55% / .45)}
+.e1{--c:hsl(320 100% 62%);--d:hsl(320 90% 32%);--g:hsl(320 100% 60% / .45)}
+.e2{--c:hsl(55 100% 58%);--d:hsl(45 100% 32%);--g:hsl(55 100% 55% / .4)}
+.e3{--c:hsl(270 100% 72%);--d:hsl(268 80% 40%);--g:hsl(270 100% 70% / .45)}
+/* reveal */
+.eq2{position:absolute;left:64px;width:1100px;top:150px;font-family:Fredoka;font-weight:600;font-size:44px;line-height:1.15;color:hsl(260 60% 88%)}
+.erows{position:absolute;left:64px;width:1100px;top:300px;display:flex;flex-direction:column;gap:22px}
+.er{height:126px;border-radius:20px;display:flex;align-items:center;gap:24px;padding:0 28px 0 18px;font-family:Fredoka;font-weight:600;font-size:46px;color:hsl(260 25% 55%);background:rgb(10 4 30 / .8);border:4px solid hsl(260 30% 30%)}
+.er .dome{width:88px;height:88px;border-radius:50%;flex:none;background:hsl(260 30% 24%);display:flex;align-items:center;justify-content:center;font-family:'Press Start 2P';font-size:28px;color:hsl(260 25% 55%)}
+.er .t{flex:1} .er .n{display:flex;align-items:center;gap:12px;font-family:'Press Start 2P';font-size:34px}
+.er.win{height:176px;font-size:60px;color:#fff;border:6px solid hsl(140 100% 55%);background:hsl(140 90% 12% / .9);box-shadow:0 0 50px hsl(140 100% 50% / .7),inset 0 0 40px hsl(140 100% 50% / .35)}
+.er.win .dome{width:124px;height:124px;background:radial-gradient(circle at 38% 30%,#fff 0,hsl(140 100% 55%) 28%,hsl(140 90% 26%) 75%);color:#04200e;font-size:40px;box-shadow:0 0 30px hsl(140 100% 50% / .7)}
+.er.win .n{color:hsl(140 100% 70%)}
+.ewin{position:absolute;left:64px;top:46px;font-family:'Press Start 2P';font-size:46px;color:hsl(140 100% 62%);text-shadow:0 0 20px hsl(140 100% 50%),0 0 40px hsl(140 100% 50%)}
+.lore{position:absolute;right:64px;top:150px;width:620px;border:5px solid hsl(180 100% 55%);border-radius:22px;background:rgb(6 20 40 / .9);box-shadow:0 0 30px hsl(180 100% 55% / .5),inset 0 0 30px hsl(180 100% 55% / .2);padding:30px 34px 26px}
+.lore .k{font-family:'Press Start 2P';font-size:22px;color:hsl(180 100% 65%);text-shadow:0 0 10px hsl(180 100% 50%);line-height:1.5}
+.lore p{font-family:Nunito;font-weight:800;font-size:38px;line-height:1.32;color:#fff;margin-top:18px}
+.lore .src{margin-top:18px;border-top:3px dashed hsl(180 60% 40%);padding-top:16px;font-weight:800;font-size:24px;color:hsl(180 50% 72%);display:flex;flex-direction:column;gap:8px}
+.lore .src .w{display:flex;align-items:center;gap:10px;color:#fff;font-size:27px}
+.hs{position:absolute;right:64px;width:620px;bottom:60px;border:5px solid hsl(320 100% 62%);border-radius:22px;background:rgb(30 4 30 / .85);box-shadow:0 0 26px hsl(320 100% 60% / .5);padding:20px 28px}
+.hs .k{font-family:'Press Start 2P';font-size:22px;color:hsl(320 100% 75%);text-shadow:0 0 10px hsl(320 100% 55%);margin-bottom:14px}
+.hr{display:flex;align-items:center;gap:18px;padding:8px 0}
+.hr .nm{font-family:'Press Start 2P';font-size:26px;color:#fff;flex:1}
+.hr .g{font-family:'Press Start 2P';font-size:34px;color:hsl(55 100% 65%);text-shadow:0 0 12px hsl(55 100% 50%)}
+.hr .g.z{color:hsl(260 25% 50%);text-shadow:none}
+.enext{position:absolute;right:64px;top:46px;font-family:'Press Start 2P';font-size:22px;color:#0b0420;background:hsl(55 100% 60%);border-radius:14px;padding:18px 26px;box-shadow:0 0 22px hsl(55 100% 55% / .7),0 6px 0 hsl(45 100% 30%)}
+</style></head>
+<body><div class="frame tv"><div class="bgE"></div><div class="floor"></div>
+<div class="ewin">CORRECT: A!</div><div class="enext">SCORES &gt;&gt;</div>
+<div class="eq2">What is the name of the convicted Scranton Strangler whose face was never shown on screen?</div>
+<div class="erows"><div class="er win"><div class="dome">A</div><div class="t">George Howard Skub</div><div class="n"><div class="av pat" style="width:58px;height:58px;font-size:29px;box-shadow:0 0 0 5px hsl(140 100% 60%)">P</div><div class="av lauren" style="width:58px;height:58px;font-size:29px;box-shadow:0 0 0 5px hsl(140 100% 60%)">L</div>2</div></div><div class="er"><div class="dome">B</div><div class="t">Toby Flenderson</div><div class="n"><div class="av kelly" style="width:58px;height:58px;font-size:29px;box-shadow:0 0 0 5px hsl(260 30% 35%)">K</div>1</div></div><div class="er"><div class="dome">C</div><div class="t">Creed Bratton</div><div class="n">0</div></div><div class="er"><div class="dome">D</div><div class="t">Robert California</div><div class="n">0</div></div></div>
+<div class="lore"><div class="k">THE STORY BEHIND IT</div><p>Toby served on the jury that convicted him, and spent seasons insisting they got the wrong guy. The Strangler is never shown.</p>
+<div class="src"><div class="w"><div class="av pat" style="width:42px;height:42px;font-size:21px;box-shadow:none">P</div>Pat's pick: The Office</div><div>Source: The Office Wiki, “Scranton Strangler”</div></div></div>
+<div class="hs"><div class="k">THIS ROUND</div><div class="hr"><div class="av pat" style="width:54px;height:54px;font-size:27px;box-shadow:0 0 0 5px hsl(320 100% 70%)">P</div><div class="nm">PAT</div><div class="g ">+820</div></div><div class="hr"><div class="av lauren" style="width:54px;height:54px;font-size:27px;box-shadow:0 0 0 5px hsl(320 100% 70%)">L</div><div class="nm">LAUREN</div><div class="g ">+640</div></div><div class="hr"><div class="av kelly" style="width:54px;height:54px;font-size:27px;box-shadow:0 0 0 5px hsl(320 100% 70%)">K</div><div class="nm">KELLY</div><div class="g z">+0</div></div></div><div class="scan"></div></div><script>
+(function(){var f=document.querySelector('.frame');if(location.hash=='#shot'){document.body.style.cssText='display:block';return;}function fit(){var s=Math.min(innerWidth/f.offsetWidth,innerHeight/f.offsetHeight);f.style.transform='scale('+s+')';}
+addEventListener('resize',fit);fit();})();
+</script></body></html>

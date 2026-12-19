@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>D4 D colors + D2 layout - Question</title><link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Anton&family=Press+Start+2P&display=swap" rel="stylesheet"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --violet:hsl(262 83% 68%); --violet-d:hsl(262 62% 46%); --violet-dd:hsl(262 60% 30%);
+  --pink:hsl(326 100% 74%); --pink-d:hsl(326 80% 52%);
+  --yellow:hsl(42 100% 50%); --yellow-d:hsl(36 100% 40%);
+  --red:hsl(348 90% 56%); --red-d:hsl(348 75% 40%);
+  --blue:hsl(211 100% 48%); --blue-d:hsl(214 90% 34%);
+  --green:hsl(145 72% 36%); --green-d:hsl(145 75% 24%);
+  --green-hi:hsl(141 71% 48%);
+  --ink:hsl(260 50% 10%);
+  --night:hsl(258 62% 14%); --night-2:hsl(262 58% 22%);
+  --pat:hsl(188 95% 45%); --lauren:hsl(326 100% 66%); --kelly:hsl(24 100% 56%);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#0b0618}
+body{font-family:Nunito,system-ui,sans-serif;color:#fff;display:flex;align-items:center;justify-content:center}
+.display{font-family:Fredoka,system-ui,sans-serif}
+.frame{position:relative;overflow:hidden;transform-origin:center center;flex:none}
+.tv{width:1920px;height:1080px}
+.phone{width:390px;height:844px}
+
+/* stage background (direction A) */
+.stageA{background:
+  radial-gradient(900px 700px at 8% 110%, hsl(326 100% 60% / .55), transparent 60%),
+  radial-gradient(800px 640px at 100% -10%, hsl(211 100% 55% / .45), transparent 60%),
+  radial-gradient(1200px 900px at 60% 40%, hsl(262 70% 34%), transparent 70%),
+  var(--night);}
+.rays{position:absolute;inset:-40%;background:repeating-conic-gradient(from 0deg at 50% 50%, hsl(0 0% 100% / .035) 0 6deg, transparent 6deg 18deg);pointer-events:none;animation:spin 120s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:Fredoka;font-weight:600;color:#fff;flex:none;position:relative;
+  box-shadow:inset 0 -6px 0 rgb(0 0 0 / .18), 0 0 0 4px rgb(255 255 255 / .9)}
+.av.pat{background:var(--pat)} .av.lauren{background:var(--lauren)} .av.kelly{background:var(--kelly)}
+.av .tick{position:absolute;right:-6px;bottom:-6px;border-radius:50%;background:var(--green-hi);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px var(--night)}
+.face{position:absolute;inset:0}
+
+.chip{display:inline-flex;align-items:center;gap:14px;border-radius:999px;font-family:Fredoka;font-weight:600}
+.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+
+/* answer tiles */
+.tile{position:relative;border-radius:28px;display:flex;align-items:center;gap:28px;font-family:Fredoka;font-weight:600;color:#fff}
+.tile.red{background:var(--red);box-shadow:0 12px 0 var(--red-d)}
+.tile.blue{background:var(--blue);box-shadow:0 12px 0 var(--blue-d)}
+.tile.yellow{background:var(--yellow);box-shadow:0 12px 0 var(--yellow-d);color:var(--ink)}
+.tile.green{background:var(--green);box-shadow:0 12px 0 var(--green-d)}
+.shape{flex:none;display:flex;align-items:center;justify-content:center;border-radius:20px;background:rgb(0 0 0 / .16)}
+
+/* confetti */
+.confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.confetti i{position:absolute;top:-40px;display:block;animation:fall linear infinite}
+@keyframes fall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(1200px) rotate(720deg)}}
+.phone .confetti i{animation-name:fallp}
+@keyframes fallp{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(950px) rotate(720deg)}}
+
+.tk{position:absolute;left:0;right:0;top:0;height:76px;display:flex;align-items:center;gap:34px;padding:0 48px;font-family:'Archivo Black';font-size:28px;letter-spacing:2px;white-space:nowrap}
+.tk .who{margin-left:auto;display:flex;gap:14px;align-items:center}
+.tk .who .av .tick{box-shadow:none}
+
+.bg{position:absolute;inset:0;background:hsl(228 92% 52%)}
+.tk{background:#0d0a1a;color:#fff} .tk b{color:hsl(326 100% 70%)}
+.q{position:absolute;left:48px;right:370px;top:112px;font-family:'Archivo Black';font-size:60px;line-height:1.05;color:#fff;letter-spacing:-1px}
+.q .no{color:hsl(42 100% 55%);margin-right:18px}
+.pick{position:absolute;left:48px;top:330px;display:flex;align-items:center;gap:14px;font-family:'Archivo Black';font-size:28px;color:hsl(228 100% 88%);text-transform:uppercase;letter-spacing:1px}
+.clock{position:absolute;right:48px;top:110px;width:280px;height:262px;background:hsl(326 100% 64%);color:#0d0a1a;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.clock .n{font-family:'Archivo Black';font-size:160px;line-height:.9;letter-spacing:-6px}
+.clock .l{font-family:'Archivo Black';font-size:22px;letter-spacing:4px}
+.clock .bar{position:absolute;left:0;bottom:0;height:18px;width:62%;background:#0d0a1a}
+.grid{position:absolute;left:48px;right:48px;top:410px;bottom:48px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.blk{position:relative;display:flex;align-items:flex-end;padding:0 36px 32px;font-family:'Archivo Black';font-size:60px;letter-spacing:-.5px}
+.blk .sm{position:absolute;left:36px;top:26px;font-size:36px;letter-spacing:0;padding:2px 12px;border:4px solid currentColor}
+.k0{background:hsl(8 96% 60%);color:#0d0a1a} .k1{background:hsl(42 100% 55%);color:#0d0a1a} .k2{background:hsl(262 90% 80%);color:#0d0a1a} .k3{background:#fff;color:#0d0a1a}
+/* reveal */
+.rq{position:absolute;left:48px;width:1150px;top:110px;font-family:'Archivo Black';font-size:38px;line-height:1.1;color:#fff}
+.rgrid{position:absolute;left:48px;width:1190px;top:262px;bottom:48px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1.55fr 1fr;gap:18px}
+.blk.win{grid-column:1 / span 3;font-size:70px;background:#0d0a1a;color:#fff}
+.blk.out{background:transparent;border:5px solid hsl(228 100% 72%);color:hsl(228 100% 88%);font-size:34px;padding:0 20px 22px;white-space:nowrap}
+.blk.out .sm{left:20px;top:18px;font-size:24px;border-width:3px}
+.blk .c{position:absolute;right:30px;top:24px;display:flex;align-items:center;gap:10px;font-size:40px}
+.blk.out .c{right:18px;top:16px;font-size:30px}
+.stamp{font-size:24px;letter-spacing:3px;background:hsl(42 100% 55%);color:#0d0a1a;padding:6px 14px;margin-right:8px}
+.story{position:absolute;right:48px;top:110px;width:600px;height:610px;background:hsl(8 96% 60%);color:#0d0a1a;padding:40px 42px}
+.story .k{font-family:'Archivo Black';font-size:26px;letter-spacing:3px;background:#0d0a1a;color:hsl(8 96% 66%);display:inline-block;padding:6px 16px}
+.story p{font-family:'Archivo Black';font-size:42px;line-height:1.16;margin-top:24px}
+.story .src{position:absolute;left:42px;right:42px;bottom:32px;border-top:4px solid currentColor;padding-top:14px;font-weight:900;font-size:22px;display:flex;flex-direction:column;gap:8px}
+.story .src .w{display:flex;align-items:center;gap:10px;font-family:'Archivo Black';font-size:25px}
+.pts{position:absolute;right:48px;width:600px;top:742px;bottom:48px;display:flex;flex-direction:column;justify-content:space-between}
+.pr{display:flex;align-items:center;gap:18px;border-bottom:3px solid hsl(228 100% 68%);padding-bottom:8px;color:#fff}
+.pr .nm{font-family:'Archivo Black';font-size:34px;flex:1} .pr .tm{font-weight:900;font-size:20px;opacity:.75}
+.pr .g{font-family:'Archivo Black';font-size:50px;color:hsl(42 100% 58%);width:160px;text-align:right} .pr .g.z{color:hsl(228 60% 75%)}
+</style></head>
+<body><div class="frame tv"><div class="bg"></div>
+<div class="tk"><span>AI TRIVIA NIGHT</span><b>&#9679;</b><span>THE OFFICE</span><span class="who"><div class="av pat" style="width:50px;height:50px;font-size:25px;box-shadow:0 0 0 5px #fff">P<span class="tick" style="width:28px;height:28px"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></div><div class="av lauren" style="width:50px;height:50px;font-size:25px;box-shadow:0 0 0 5px #fff">L</div><div class="av kelly" style="width:50px;height:50px;font-size:25px;box-shadow:0 0 0 5px #fff">K<span class="tick" style="width:28px;height:28px"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></div></span></div>
+<div class="q"><span class="no">Q3.</span>What is the name of the convicted Scranton Strangler whose face was never shown on screen?</div>
+<div class="pick"><div class="av pat" style="width:46px;height:46px;font-size:23px;box-shadow:0 0 0 5px #fff">P</div>Pat's pick &middot; question 3 of 10</div>
+<div class="clock"><div class="n">12</div><div class="l">SECONDS</div><div class="bar"></div></div>
+<div class="grid"><div class="blk k0"><div class="sm">01</div>George Howard Skub</div><div class="blk k1"><div class="sm">02</div>Toby Flenderson</div><div class="blk k2"><div class="sm">03</div>Creed Bratton</div><div class="blk k3"><div class="sm">04</div>Robert California</div></div></div><script>
+(function(){var f=document.querySelector('.frame');if(location.hash=='#shot'){document.body.style.cssText='display:block';return;}function fit(){var s=Math.min(innerWidth/f.offsetWidth,innerHeight/f.offsetHeight);f.style.transform='scale('+s+')';}
+addEventListener('resize',fit);fit();})();
+</script></body></html>
