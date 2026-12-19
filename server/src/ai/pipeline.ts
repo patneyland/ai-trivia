@@ -30,9 +30,15 @@ const FactCheckSchema = z.object({
 type ProgressFn = (payload: { stage: GenerationStage; message: string; percent: number }) => void;
 type ModelCallStage = Exclude<GenerationStage, "complete">;
 
+type Seat = { name: string; interests: string[] };
+
 type GenerationLogContext = {
   roomCode?: string;
   runId?: string;
+  /** Who asked for what. Questions are split evenly by player, then across each player's interests. */
+  players?: Seat[];
+  /** Called with the full report (every candidate, kept or dropped) for the durable log. */
+  onReport?: (report: GenerationReport) => void;
 };
 
 type ModelCallContext = {
@@ -193,21 +199,79 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: nu
 }
 
 // Take questions round-robin across interests so every player's picks show up.
-function balanceByInterest<T extends { interest: string }>(items: T[], count: number): T[] {
-  const queues = new Map<string, T[]>();
-  items.forEach((item) => {
-    const queue = queues.get(item.interest) ?? [];
-    queue.push(item);
-    queues.set(item.interest, queue);
+const topicKey = (value: string) => value.trim().toLowerCase();
+
+/** Players with interests, or (no player info, e.g. the sample script) one seat per interest. */
+function seatsFor(interests: string[], players?: Seat[]): Seat[] {
+  const seats = (players ?? [])
+    .map((seat) => ({ name: seat.name, interests: seat.interests.map((i) => i.trim()).filter(Boolean) }))
+    .filter((seat) => seat.interests.length);
+  return seats.length ? seats : interests.map((interest) => ({ name: interest, interests: [interest] }));
+}
+
+/** Split n as evenly as possible into k parts (earlier parts get the remainder). */
+function evenSplit(n: number, k: number): number[] {
+  return Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
+}
+
+/** Questions wanted per interest: an even share per player, then split across that player's interests. */
+export function interestTargets(seats: Seat[], count: number): Map<string, { interest: string; target: number }> {
+  const targets = new Map<string, { interest: string; target: number }>();
+  evenSplit(count, seats.length).forEach((share, s) => {
+    const own = seats[s].interests;
+    evenSplit(share, own.length).forEach((n, i) => {
+      const key = topicKey(own[i]);
+      const entry = targets.get(key) ?? { interest: own[i], target: 0 };
+      entry.target += n;
+      targets.set(key, entry);
+    });
   });
-  const picked: T[] = [];
-  while (picked.length < count && [...queues.values()].some((q) => q.length)) {
-    for (const queue of queues.values()) {
-      const item = queue.shift();
-      if (item) picked.push(item);
-      if (picked.length === count) break;
-    }
+  return targets;
+}
+
+/**
+ * Pick count questions so each player gets an even share of questions about their own
+ * interests, taking turns (player A, player B, A, B...). If a player's pool runs dry,
+ * the rest is filled from whatever is left.
+ */
+export function balanceByPlayer<T extends { interest: string }>(items: T[], seats: Seat[], count: number): T[] {
+  const pools = new Map<string, T[]>();
+  const keys = new Set(seats.flatMap((seat) => seat.interests.map(topicKey)));
+  const other: T[] = [];
+  for (const item of items) {
+    const k = topicKey(item.interest);
+    const match = keys.has(k)
+      ? k
+      : [...keys].find((key) => key && (k.includes(key) || key.includes(k)));
+    if (match) {
+      const pool = pools.get(match) ?? [];
+      pool.push(item);
+      pools.set(match, pool);
+    } else other.push(item);
   }
+  const quota = evenSplit(count, seats.length);
+  const cursor = seats.map(() => 0);
+  const picked: T[] = [];
+  let progress = true;
+  while (picked.length < count && progress) {
+    progress = false;
+    seats.forEach((seat, s) => {
+      if (quota[s] <= 0 || picked.length >= count) return;
+      for (let tries = 0; tries < seat.interests.length; tries += 1) {
+        const key = topicKey(seat.interests[cursor[s] % seat.interests.length]);
+        cursor[s] += 1;
+        const item = pools.get(key)?.shift();
+        if (item) {
+          picked.push(item);
+          quota[s] -= 1;
+          progress = true;
+          return;
+        }
+      }
+    });
+  }
+  const leftovers = [...pools.values()].flat().concat(other);
+  while (picked.length < count && leftovers.length) picked.push(leftovers.shift()!);
   return picked;
 }
 
@@ -249,6 +313,11 @@ export async function generateQuestions(
   logContext: GenerationLogContext = {}
 ): Promise<Question[]> {
   const report = await generateQuestionsWithReport(interests, questionCount, onProgress, logContext);
+  try {
+    logContext.onReport?.(report);
+  } catch (error) {
+    console.error("[generation_report]", error);
+  }
   return report.questions;
 }
 
@@ -284,9 +353,13 @@ export async function generateQuestionsWithReport(
 
   // Step 1: one call writes questions, wrong answers and stories, with a few
   // spares because the fact-check drops some.
-  const writeCount = Math.min(questionCount + 6, Math.ceil(questionCount * 1.4));
+  const seats = seatsFor(interests, logContext.players);
+  const plan = [...interestTargets(seats, questionCount).values()]
+    .filter((entry) => entry.target > 0)
+    .map((entry) => ({ interest: entry.interest, questions: entry.target + Math.max(1, Math.ceil(entry.target * 0.4)) }));
+  const writeCount = plan.reduce((sum, entry) => sum + entry.questions, 0);
   const writePrompt = interpolate(PROMPTS.questionWriting, {
-    INTERESTS: JSON.stringify(interests, null, 2),
+    INTERESTS: JSON.stringify(plan, null, 2),
     QUESTION_COUNT: String(writeCount),
   });
   const writeResponse = await callModel(writePrompt, {
@@ -380,7 +453,7 @@ export async function generateQuestionsWithReport(
     percent: 100,
   });
 
-  const outputQuestions = balanceByInterest(finalizedQuestions, questionCount);
+  const outputQuestions = balanceByPlayer(finalizedQuestions, seats, questionCount);
   outputQuestions.forEach((q) => {
     const review = reviewFor.get(q);
     if (review) review.kept = true;

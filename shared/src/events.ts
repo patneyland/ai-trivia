@@ -66,6 +66,7 @@ export type ClientToServerEvents = {
     },
     acknowledge: (result: AnswerAcknowledgment) => void,
   ) => void;
+  rate_question: (payload: { questionIndex: number; rating: "bad" | "okay" | "great" }) => void;
   reveal_answer: () => void;
   next_question: () => void;
   start_question: () => void;

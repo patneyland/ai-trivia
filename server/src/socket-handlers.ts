@@ -2,6 +2,7 @@ import type { Server, Socket } from "socket.io";
 import {
   CreateRoomSchema,
   JoinRoomSchema,
+  RateQuestionSchema,
   RejoinRoomSchema,
   SubmitAnswerSchema,
   SubmitInterestsSchema,
@@ -29,6 +30,8 @@ import {
   playerForToken,
   publicRoom,
   questionDeadline,
+  questionLogRow,
+  rateQuestion,
   randomCode,
   recordAnswer,
   removePlayer,
@@ -45,6 +48,7 @@ import {
   type RoomDoc,
 } from "./game";
 import { generateQuestions } from "./ai/pipeline";
+import { getModel } from "./ai/client";
 import {
   MAX_QUESTIONS,
   canStartGame,
@@ -95,7 +99,7 @@ async function change<T>(
 }
 
 /** Tell every phone in the room what changed (or that it closed). */
-function publish(io: TriviaServer, code: string, result: Change<unknown>) {
+function publish(io: TriviaServer, store: Store, code: string, result: Change<unknown>) {
   if (result.closed) {
     io.to(code).emit("error", { message: result.closed });
     io.to(code).emit("session_expired");
@@ -106,11 +110,23 @@ function publish(io: TriviaServer, code: string, result: Change<unknown>) {
   }
   if (!result.room) return;
   io.to(code).emit("room_updated", { room: publicRoom(result.room) });
+  logRound(store, result.room);
   if (result.deadlines.generationFailed) {
     io.to(code).emit("generation_error", {
       message: "Making the questions took too long. Please try again.",
     });
   }
+}
+
+/**
+ * Save the revealed question's answers and ratings to the durable log. Runs on every
+ * change while a question is revealed (late ratings update the same row). Never blocks
+ * or breaks the game.
+ */
+function logRound(store: Store, room: RoomDoc) {
+  const row = questionLogRow(room);
+  if (!row) return;
+  store.logQuestion(row).catch((error) => console.error("[question_log]", error));
 }
 
 const NOT_MEMBER = Symbol("not a member");
@@ -147,7 +163,7 @@ export function registerSocketHandlers(
     });
     if (!result) return NOT_MEMBER;
     if (result.value !== NOT_MEMBER || result.deadlines.changed || result.closed) {
-      publish(io, roomCode, result);
+      publish(io, store, roomCode, result);
     }
     return result.value === undefined ? NOT_MEMBER : result.value;
   };
@@ -163,7 +179,7 @@ export function registerSocketHandlers(
       if (room.hostId === playerId) close("The host ended the game.");
       else removePlayer(room, playerId);
     });
-    if (result) publish(io, roomCode, result);
+    if (result) publish(io, store, roomCode, result);
   };
 
   const fail = (message: string) => socket.emit("error", { message });
@@ -223,11 +239,11 @@ export function registerSocketHandlers(
       return issueToken(room, playerId);
     });
     if (!result?.room || !result.value) {
-      if (result) publish(io, code, result);
+      if (result) publish(io, store, code, result);
       return fail("Room not found.");
     }
     sendJoined(result.room, playerId, result.value);
-    publish(io, code, result);
+    publish(io, store, code, result);
   });
 
   on("rejoin_room", async (payload) => {
@@ -245,7 +261,7 @@ export function registerSocketHandlers(
         })
       : null;
     if (!code || !result?.room || !result.value) {
-      if (code && result) publish(io, code, result);
+      if (code && result) publish(io, store, code, result);
       socket.emit("session_expired");
       return;
     }
@@ -257,7 +273,7 @@ export function registerSocketHandlers(
       io.in(previousSocket).socketsLeave(code);
     }
     sendJoined(result.room, playerId, token);
-    publish(io, code, result);
+    publish(io, store, code, result);
   });
 
   on("leave_room", () => leaveCurrentRoom());
@@ -313,6 +329,9 @@ export function registerSocketHandlers(
         return {
           generationId,
           interests: room.players.flatMap((player) => player.interests),
+          players: room.players
+            .filter((player) => player.interests.length)
+            .map((player) => ({ name: player.name, interests: player.interests })),
           count: room.questionCount,
         };
       },
@@ -328,7 +347,26 @@ export function registerSocketHandlers(
         started.interests,
         started.count,
         (progress) => io.to(roomCode).emit("generation_progress", progress),
-        { roomCode },
+        {
+          roomCode,
+          runId: started.generationId,
+          players: started.players,
+          onReport: (report) => {
+            store
+              .logGeneration({
+                gameId: started.generationId,
+                roomCode,
+                model: getModel(),
+                players: started.players,
+                questionCount: started.count,
+                costUsd: report.costUsd,
+                durationMs: report.durationMs,
+                callCount: report.callCount,
+                reviews: report.reviews,
+              })
+              .catch((error) => console.error("[generation_log]", error));
+          },
+        },
       );
     } catch (error) {
       console.error("[start_game] Question generation failed:", error);
@@ -336,7 +374,7 @@ export function registerSocketHandlers(
         if (room.generationId === started.generationId) stopGenerating(room);
       });
       if (!result) return;
-      publish(io, roomCode, result);
+      publish(io, store, roomCode, result);
       io.to(roomCode).emit("generation_error", {
         message: "Failed to generate questions.",
         details: error instanceof Error ? error.message : "Unknown error",
@@ -351,7 +389,7 @@ export function registerSocketHandlers(
       return loadQuestions(room, questions, now) ? ("started" as const) : ("empty" as const);
     });
     if (!result) return;
-    publish(io, roomCode, result);
+    publish(io, store, roomCode, result);
     if (result.value === "empty") {
       io.to(roomCode).emit("generation_error", {
         message: "No questions were generated. Please try again.",
@@ -389,6 +427,18 @@ export function registerSocketHandlers(
       return { accepted: true, choice };
     });
     reply(outcome === NOT_MEMBER ? gone : outcome);
+  });
+
+  on("rate_question", async (payload) => {
+    const parsed = RateQuestionSchema.safeParse(payload);
+    if (!parsed.success) return fail("Invalid rating.");
+    const outcome = await act((room, playerId) => {
+      if (!isPlayerInRoom(room, playerId)) return "not player" as const;
+      return rateQuestion(room, playerId, parsed.data.questionIndex, parsed.data.rating)
+        ? ("rated" as const)
+        : ("closed" as const);
+    });
+    if (outcome === "closed") fail("Rating is closed for that question.");
   });
 
   on("reveal_answer", async () => {
@@ -451,7 +501,7 @@ export function attachTrivia(io: TriviaServer, store: Store) {
       const codes = [...io.of("/").adapter.rooms.keys()].filter(isRoomCode);
       for (const code of await store.dueRooms(codes, Date.now())) {
         const result = await change(store, code);
-        if (result && (result.deadlines.changed || result.closed)) publish(io, code, result);
+        if (result && (result.deadlines.changed || result.closed)) publish(io, store, code, result);
       }
     } catch (error) {
       console.error("[tick]", error);

@@ -63,6 +63,15 @@ Details that matter:
 
 Progress events stream back to the room over Socket.IO, so players see "Writing questions..." and "Fact-checking every question..." while they wait.
 
+## What gets saved (for improving the questions)
+
+Rooms are deleted after 12 hours. Two tables in the same Postgres database are kept for good:
+
+- `trivia_generations`: one row per game: who played and what they typed, the model, cost, time, and every candidate question the writer produced, kept or dropped, with the fact-check verdict and the reason it was dropped.
+- `trivia_question_log`: one row per question asked: the question, whose pick it was, each player's answer, time, points and their rating (not a good question / okay / great). Players rate on their phones during the reveal and can change their mind until the next question starts.
+
+Together they give labelled examples of good and bad questions for tuning the prompts now, and training data later. The questions are split evenly by player first (each player gets the same number about their own interests), then across that player's interests.
+
 ## Architecture
 
 A TypeScript monorepo with three npm workspaces:
