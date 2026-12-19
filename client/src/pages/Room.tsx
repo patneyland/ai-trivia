@@ -1,21 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import type { Room as RoomType } from "@trivia/shared";
+import { scoreAnswer } from "@trivia/shared";
 import confetti from "canvas-confetti";
 import { QRCodeSVG } from "qrcode.react";
 import {
   AlertCircle,
   Check,
-  Circle,
-  Crown,
   Home,
   LoaderCircle,
   RotateCcw,
-  Sparkles,
   WifiOff,
-  Timer,
-  Trophy,
-  Users,
   X,
 } from "lucide-react";
 import {
@@ -49,32 +44,54 @@ function sortByScore(players: RoomType["players"]) {
   return [...players].sort((a, b) => b.score - a.score);
 }
 
+const AVATAR_COLORS = [
+  "hsl(188 95% 42%)",
+  "hsl(326 100% 62%)",
+  "hsl(24 100% 54%)",
+  "hsl(145 72% 36%)",
+  "hsl(262 83% 60%)",
+  "hsl(48 100% 42%)",
+  "hsl(350 85% 52%)",
+  "hsl(200 90% 36%)",
+];
+
+/** Colour by seat (join order), so players never share a colour until there are nine. */
+function avatarColor(name: string, players: RoomType["players"]) {
+  const seat = players.findIndex((player) => player.name === name);
+  return AVATAR_COLORS[Math.max(0, seat) % AVATAR_COLORS.length];
+}
+
 function initial(name: string) {
   return name.trim().charAt(0).toUpperCase() || "?";
 }
 
-function QuestionTopics({
-  interest,
-  subInterest,
-  isHost,
-}: {
-  interest: string;
-  subInterest: string;
-  isHost: boolean;
-}) {
-  const displayInterest = interest?.trim() || "General";
-  const displaySubInterest = subInterest?.trim() || "Mixed";
-
+function Avatar({ name, size, players }: { name: string; size?: string; players: RoomType["players"] }) {
   return (
-    <div
-      className={`flex flex-wrap items-center gap-2 ${isHost ? "text-xl" : "text-xs"} font-medium`}
+    <span
+      className="av"
+      aria-hidden="true"
+      style={{
+        background: avatarColor(name, players),
+        ...(size ? { width: size, height: size, fontSize: `calc(${size} / 2)` } : {}),
+      }}
     >
-      <span className="text-gray-500">{displayInterest}</span>
-      <span className="border-l border-gray-300 pl-2 text-gray-500">
-        {displaySubInterest}
-      </span>
-    </div>
+      {initial(name)}
+    </span>
   );
+}
+
+/** The player whose interest this question came from, if one matches. */
+function pickOwner(interest: string, players: RoomType["players"]) {
+  const key = interest.trim().toLowerCase();
+  if (!key) return undefined;
+  return players.find((player) =>
+    player.interests.some((value) => value.trim().toLowerCase() === key),
+  );
+}
+
+/** "long"/"xlong" class so big type steps down for long text instead of overflowing. */
+function lengthClass(text: string, long: number, xlong: number) {
+  return text.length > xlong ? "xlong" : text.length > long ? "long" : "";
 }
 
 export function Room() {
@@ -383,327 +400,490 @@ export function Room() {
       );
     }
     return (
-      <div className="min-h-[100dvh] bg-gray-50 p-4">
-        <div className="mx-auto flex min-h-[80dvh] max-w-lg items-center justify-center">
-          <div className="w-full space-y-2 rounded-lg border-[3px] border-gray-800 bg-white p-4 text-center">
-            {body}
+      <main className="setup-page">
+        <div className="setup-content space-y-3 text-center">{body}</div>
+      </main>
+    );
+  }
+
+  const total = room.questions.length || room.questionCount;
+  const qNumber = room.currentQuestion + 1;
+  const isLast = qNumber >= room.questions.length;
+  const owner = question ? pickOwner(question.interest, room.players) : undefined;
+  const topicLabel = (question?.interest?.trim() || "General").toUpperCase();
+  const clockPct = room.timerSeconds
+    ? Math.max(0, Math.min(100, (timeLeft / room.timerSeconds) * 100))
+    : 0;
+
+  const leaveToHome = () => {
+    leaveRoom();
+    navigate("/");
+  };
+
+  const banners = (
+    <>
+      {showOffline && (
+        <div role="status" className={isHost ? "banner" : "phone-panel flex items-center gap-2 text-sm font-bold"}>
+          <WifiOff className="h-[1em] w-[1em] shrink-0" />
+          Reconnecting... your spot and score are saved.
+        </div>
+      )}
+      {online && !isHost && !room.hostConnected && (
+        <div role="status" className="phone-panel flex items-center gap-2 text-sm font-bold">
+          <WifiOff className="h-4 w-4 shrink-0" />
+          The host lost connection. Waiting for them to come back...
+        </div>
+      )}
+      {error && (
+        <div role="alert" className={isHost ? "banner err" : "phone-panel flex items-start gap-2 text-sm font-bold text-red-700"}>
+          <AlertCircle className="h-[1em] w-[1em] shrink-0" />
+          {error}
+        </div>
+      )}
+    </>
+  );
+
+  // ---------------- TV (host) ----------------
+  if (isHost) {
+    let screen: JSX.Element;
+    if (room.state === "lobby" || room.state === "collecting_interests") {
+      screen = (
+        <>
+          <div className="ticker">
+            <span>AI TRIVIA NIGHT</span>
+            <b>&#9679;</b>
+            <span>ROOM {formatCode(room.code)}</span>
+            <b>&#9679;</b>
+            <span>
+              {room.questionCount} QUESTIONS &middot; {room.timerSeconds}S EACH
+            </span>
           </div>
+          <div
+            className="panel flex flex-col items-center justify-center bg-white text-[color:var(--ink)]"
+            style={{ left: "calc(48 * var(--u))", width: "calc(620 * var(--u))", padding: "calc(40 * var(--u))", gap: "calc(24 * var(--u))" }}
+          >
+            <div className="sub" style={{ color: "var(--ink)" }}>Scan to join</div>
+            <QRCodeSVG
+              value={`${window.location.origin}/join-room?code=${room.code}`}
+              size={480}
+              style={{ width: "calc(440 * var(--u))", height: "calc(440 * var(--u))" }}
+            />
+            <div className="big" style={{ letterSpacing: "calc(6 * var(--u))" }}>
+              {formatCode(room.code)}
+            </div>
+            <div className="font-bold" style={{ fontSize: "calc(24 * var(--u))" }}>
+              or enter the code at {window.location.host}
+            </div>
+          </div>
+          <div
+            className="panel flex flex-col"
+            style={{ left: "calc(718 * var(--u))", right: "calc(48 * var(--u))", gap: "calc(24 * var(--u))" }}
+          >
+            <div className="flex items-end justify-between">
+              <div className="big">Who&apos;s playing</div>
+              <div className="sub">
+                {readyPlayers}/{herePlayers.length} ready
+              </div>
+            </div>
+            <div className="plist min-h-0 flex-1 overflow-hidden">
+              {room.players.map((player) => (
+                <div
+                  key={player.id}
+                  className={`prow ${player.connected ? (player.hasSubmittedInterests ? "ready" : "") : "away"}`}
+                >
+                  <Avatar players={room.players} name={player.name} />
+                  <span className="truncate">{player.name}</span>
+                  <span className="st">
+                    {!player.connected
+                      ? "Reconnecting..."
+                      : player.hasSubmittedInterests
+                        ? "Ready"
+                        : "Choosing a topic"}
+                  </span>
+                </div>
+              ))}
+              {!room.players.length && (
+                <div className="sub" style={{ paddingTop: "calc(24 * var(--u))" }}>
+                  Waiting for players to join...
+                </div>
+              )}
+            </div>
+            <button
+              onClick={() => socket.emit("start_game")}
+              disabled={!canStartGame}
+              className="next gold disabled:opacity-40"
+            >
+              {canStartGame || !room.players.length ? "Start game" : "Everyone needs a topic first"}
+            </button>
+          </div>
+          <button onClick={leaveToHome} className="quiet">
+            End game
+          </button>
+        </>
+      );
+    } else if (room.state === "generating" || room.state === "ready") {
+      screen = (
+        <>
+          <div className="ticker">
+            <span>AI TRIVIA NIGHT</span>
+            <b>&#9679;</b>
+            <span>MAKING YOUR QUIZ</span>
+          </div>
+          <div
+            className="panel flex flex-col justify-center"
+            style={{ left: "calc(48 * var(--u))", right: "calc(48 * var(--u))", gap: "calc(36 * var(--u))" }}
+            role="status"
+          >
+            <div className="big" style={{ fontSize: "calc(130 * var(--u))" }}>
+              Making your quiz
+            </div>
+            <div className="sub">{progress.message || "Turning everyone's interests into questions..."}</div>
+            <div
+              className="progress"
+              role="progressbar"
+              aria-label="Quiz preparation"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress.percent}
+            >
+              <div style={{ width: `${Math.max(3, progress.percent)}%` }} />
+            </div>
+            <div className="flex flex-wrap" style={{ gap: "calc(18 * var(--u))" }}>
+              {herePlayers.map((player, i) => (
+                <div
+                  key={player.id}
+                  className={`heavy flex items-center k${i % 4}`}
+                  style={{ gap: "calc(14 * var(--u))", padding: "calc(12 * var(--u)) calc(22 * var(--u))", fontSize: "calc(28 * var(--u))" }}
+                >
+                  <Avatar players={room.players} name={player.name} size="calc(44 * var(--u))" />
+                  {player.name}: {player.interests.join(", ")}
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      );
+    } else if (room.state === "playing" && question) {
+      screen = (
+        <>
+          <div className="ticker">
+            <span>AI TRIVIA NIGHT</span>
+            <b>&#9679;</b>
+            <span className="truncate">{topicLabel}</span>
+            <span className="right">
+              {herePlayers.map((player) => (
+                <Avatar players={room.players} key={player.id} name={player.name} />
+              ))}
+            </span>
+          </div>
+          <div className={`q ${lengthClass(question.text, 110, 160)}`}>
+            <span className="no">Q{qNumber}.</span>
+            {question.text}
+          </div>
+          <div className="pick">
+            {owner && <Avatar players={room.players} name={owner.name} />}
+            {owner ? `${owner.name}'s pick` : topicLabel} &middot; question {qNumber} of {total}
+          </div>
+          <div className="clock" role="timer" aria-label={`${Math.ceil(timeLeft)} seconds left`}>
+            <div className="n">{Math.ceil(timeLeft)}</div>
+            <div className="l">SECONDS</div>
+            <div className="bar" style={{ width: `${clockPct}%` }} />
+          </div>
+          <div className="answered">
+            {answeredPlayers} of {herePlayers.length} answered
+          </div>
+          <div className="grid4">
+            {question.options.map((option, i) => (
+              <div key={option} className={`blk k${i} ${lengthClass(option, 28, 50)}`}>
+                <span className="tag-box">{String(i + 1).padStart(2, "0")}</span>
+                {option}
+              </div>
+            ))}
+          </div>
+        </>
+      );
+    } else if (room.state === "revealing" && question) {
+      const correctIndex = question.options.indexOf(question.answer);
+      const order = [
+        correctIndex,
+        ...question.options.map((_, i) => i).filter((i) => i !== correctIndex),
+      ].filter((i) => i >= 0);
+      const rows = sortedPlayers.map((player) => {
+        const a = answers[player.id];
+        const earned = a
+          ? scoreAnswer(a.choice === question.answer, a.timeMs, room.timerSeconds)
+          : 0;
+        return { player, a, earned };
+      });
+      screen = (
+        <>
+          <div className="ticker">
+            <span>AI TRIVIA NIGHT</span>
+            <b>&#9679;</b>
+            <span>
+              QUESTION {qNumber} OF {total}
+            </span>
+            <b>&#9679;</b>
+            <span className="truncate">{topicLabel}</span>
+          </div>
+          <div className={`rq ${lengthClass(question.text, 120, 999)}`}>{question.text}</div>
+          <div className="rgrid">
+            {order.map((i) => {
+              const option = question.options[i];
+              const pickers = room.players.filter(
+                (player) => answers[player.id]?.choice === option,
+              );
+              const win = i === correctIndex;
+              return (
+                <div
+                  key={option}
+                  className={`blk ${win ? "win" : "out"} ${lengthClass(option, win ? 32 : 18, win ? 999 : 34)}`}
+                >
+                  <span className="tag-box">{String(i + 1).padStart(2, "0")}</span>
+                  <div className="c" aria-label={`${pickers.length} players chose this answer`}>
+                    {win && <span className="stamp">CORRECT</span>}
+                    {pickers.slice(0, win ? 6 : 2).map((player) => (
+                      <Avatar players={room.players} key={player.id} name={player.name} />
+                    ))}
+                    {pickers.length}
+                  </div>
+                  {option}
+                </div>
+              );
+            })}
+          </div>
+          <div className="side">
+            <div className="scores">
+              <div className="kicker">THIS ROUND</div>
+              <div className={`rows ${rows.length > 6 ? "tight" : ""}`}>
+                {rows.map(({ player, a, earned }) => (
+                  <div key={player.id} className="row">
+                    <Avatar players={room.players} name={player.name} />
+                    <span className="nm">{player.name}</span>
+                    <span className="tm">{a ? `${(a.timeMs / 1000).toFixed(1)}s` : "no answer"}</span>
+                    <span className={`g ${earned ? "" : "z"}`}>+{earned}</span>
+                    <span className="tot">{player.score}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <button onClick={() => socket.emit("next_question")} className="next">
+              {isLast ? "See final results" : "Next question"}
+            </button>
+          </div>
+        </>
+      );
+    } else if (room.state === "results") {
+      const winner = sortedPlayers[0];
+      screen = (
+        <>
+          <div className="ticker">
+            <span>AI TRIVIA NIGHT</span>
+            <b>&#9679;</b>
+            <span>FINAL RESULTS</span>
+          </div>
+          <div
+            className="panel flex flex-col"
+            style={{ left: "calc(48 * var(--u))", width: "calc(1100 * var(--u))", gap: "calc(16 * var(--u))" }}
+          >
+            <div className="plist">
+              {sortedPlayers.map((player, index) => (
+                <div
+                  key={player.id}
+                  className={`prow ${["first", "second", "third"][index] ?? ""}`}
+                >
+                  <span style={{ width: "calc(60 * var(--u))" }}>{index + 1}</span>
+                  <Avatar players={room.players} name={player.name} />
+                  <span className="truncate">{player.name}</span>
+                  <span className="score">{player.score}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div
+            className="panel flex flex-col justify-between"
+            style={{ right: "calc(48 * var(--u))", width: "calc(660 * var(--u))" }}
+          >
+            <div className="flex flex-col" style={{ gap: "calc(24 * var(--u))" }}>
+              <div className="sub">And the winner is</div>
+              <div className="big" style={{ fontSize: "calc(120 * var(--u))", color: "var(--gold)" }}>
+                {winner?.name ?? "Nobody"}
+              </div>
+            </div>
+            <div className="flex flex-col" style={{ gap: "calc(20 * var(--u))" }}>
+              <button onClick={() => socket.emit("collect_interests")} className="next gold">
+                <RotateCcw style={{ width: "1em", height: "1em", marginRight: "0.4em" }} />
+                Play again
+              </button>
+              <button onClick={leaveToHome} className="next">
+                <Home style={{ width: "1em", height: "1em", marginRight: "0.4em" }} />
+                Home
+              </button>
+            </div>
+          </div>
+        </>
+      );
+    } else {
+      screen = (
+        <>
+          <div className="ticker">
+            <span>AI TRIVIA NIGHT</span>
+          </div>
+          <div className="panel flex items-center justify-center" style={{ left: 0, right: 0 }}>
+            <LoaderCircle className="animate-spin" style={{ width: "calc(80 * var(--u))", height: "calc(80 * var(--u))" }} />
+          </div>
+        </>
+      );
+    }
+    return (
+      <div className="tv-viewport">
+        <div className="stage-glow" />
+        <div className="stage-rays" />
+        <div className="tv">
+          {screen}
+          {banners}
         </div>
       </div>
     );
   }
 
+  // ---------------- phone (player) ----------------
+  const myAnswer = answers[playerId];
   return (
-    <div className="min-h-[100dvh] bg-gray-50 p-4 py-6 text-gray-900 sm:p-8">
-      <div className="mx-auto w-full max-w-5xl space-y-8">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="hidden h-10 w-10 items-center justify-center sm:flex">
-              {isHost ? (
-                <Crown className="h-5 w-5" />
-              ) : (
-                <Users className="h-5 w-5" />
-              )}
-            </div>
-            <div>
-              <h1 className="text-xl font-bold">
-                Room {formatCode(room.code)}
-              </h1>
-              <p className="text-xs text-gray-600">
-                {isHost
-                  ? "You are the host"
-                  : `Playing as ${me?.name ?? "Guest"}`}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-gray-600">
-            <Users className="h-4 w-4" />
-            <span>{herePlayers.length} players</span>
-          </div>
+    <div className="stage">
+      <div className="stage-glow" />
+      <div className="stage-rays" />
+      <div className="phone-shell">
+        <div className="phone-ticker">
+          <span>ROOM {formatCode(room.code)}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <Avatar players={room.players} name={me?.name ?? "?"} size="28px" />
+            <span className="truncate">{me?.name ?? "Guest"}</span>
+          </span>
         </div>
+        {banners}
 
-        {showOffline && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
-          >
-            <WifiOff className="h-4 w-4 shrink-0" />
-            Reconnecting... your spot and score are saved.
-          </div>
-        )}
-        {online && !isHost && !room.hostConnected && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
-          >
-            <WifiOff className="h-4 w-4 shrink-0" />
-            The host lost connection. Waiting for them to come back...
-          </div>
-        )}
-
-        {(room.state === "lobby" || room.state === "collecting_interests") && (
-          <>
-            {isHost ? (
-              <>
-                <div className="grid gap-8 md:grid-cols-5">
-                  <div className="space-y-5 text-center md:col-span-2">
-                    <h2 className="text-sm font-medium text-gray-600">
-                      Scan to join
-                    </h2>
-                    <div className="flex justify-center">
-                      <div className="rounded-xl bg-white p-4">
-                        <QRCodeSVG
-                          value={`${window.location.origin}/join-room?code=${room.code}`}
-                          size={160}
-                        />
-                      </div>
-                    </div>
-                    <p className="text-3xl font-bold tracking-widest">
-                      {formatCode(room.code)}
-                    </p>
-                    <p className="text-sm text-gray-500">
-                      {room.questionCount} questions · {room.timerSeconds}{" "}
-                      seconds each
-                    </p>
-                  </div>
-                  <div className="md:col-span-3">
-                    <div className="mb-3 flex justify-between gap-4">
-                      <h2 className="font-semibold">Players</h2>
-                      <p className="text-sm text-gray-500">
-                        {readyPlayers}/{herePlayers.length} ready
-                      </p>
-                    </div>
-                    <ul className="divide-y divide-gray-200">
-                      {room.players.map((player) => (
-                        <li
-                          key={player.id}
-                          className={`flex items-center justify-between gap-3 py-4 ${player.connected ? "" : "opacity-50"}`}
-                        >
-                          <span className="flex min-w-0 items-center gap-3">
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-200 font-semibold">
-                              {initial(player.name)}
-                            </span>
-                            <span className="break-words font-medium">
-                              {player.name}
-                            </span>
-                          </span>
-                          <span
-                            className={`flex shrink-0 items-center gap-1 text-xs ${player.hasSubmittedInterests ? "text-green-700" : "text-gray-500"}`}
-                          >
-                            {!player.connected ? (
-                              <>
-                                <WifiOff className="h-4 w-4" />
-                                Reconnecting...
-                              </>
-                            ) : (
-                              <>
-                                {player.hasSubmittedInterests && (
-                                  <Check className="h-4 w-4" />
-                                )}
-                                {player.hasSubmittedInterests
-                                  ? "Ready"
-                                  : "Choosing a topic"}
-                              </>
-                            )}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    {!room.players.length && (
-                      <p className="py-8 text-sm text-gray-500">
-                        Waiting for players to join.
-                      </p>
-                    )}
-                    <button
-                      onClick={() => socket.emit("start_game")}
-                      disabled={!canStartGame}
-                      className="primary-action mt-6 w-full"
-                    >
-                      Start game
-                    </button>
-                    {!canStartGame && room.players.length > 0 && (
-                      <p className="mt-2 text-center text-xs text-gray-500">
-                        Everyone needs a topic before you start.
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <button
-                  onClick={() => {
-                    leaveRoom();
-                    navigate("/");
-                  }}
-                  className="quiet-action"
-                >
-                  End game
-                </button>
-              </>
-            ) : !submittedInterests ? (
-              <form
-                className="mx-auto max-w-md space-y-5 py-5"
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (interestPendingRef.current) return;
-                  const topics = interests
-                    .map((value) => value.trim())
-                    .filter(Boolean);
-                  if (!topics.length) {
-                    setInterestError("Add at least one interest to get ready.");
-                    return;
-                  }
-                  if (!socket.connected) {
-                    setInterestError(
-                      "Connection lost. Please try again when connected.",
-                    );
-                    return;
-                  }
-                  setInterestError("");
-                  setError("");
-                  interestPendingRef.current = true;
-                  setInterestPending(true);
-                  socket.emit("submit_interests", { interests: topics });
-                }}
-              >
-                <header className="space-y-2">
-                  <h2 className="text-2xl font-bold">What are you into?</h2>
-                  <p className="text-sm text-gray-600">
-                    Pick a topic for your quiz. One is enough.
-                  </p>
-                </header>
-                {interests.map((interest, index) => (
-                  <div key={index} className="space-y-2">
-                    <label
-                      htmlFor={`interest-${index}`}
-                      className="block text-sm font-medium"
-                    >
-                      {index === 0
-                        ? "Your interest"
-                        : `Interest ${index + 1} (optional)`}
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id={`interest-${index}`}
-                        value={interest}
-                        disabled={interestPending}
-                        placeholder={
-                          index === 0
-                            ? "e.g., space, baking, or basketball"
-                            : "Another thing you love"
-                        }
-                        className="field"
-                        onChange={(event) => {
-                          setInterestError("");
-                          setInterests((values) =>
-                            values.map((value, i) =>
-                              i === index ? event.target.value : value,
-                            ),
-                          );
-                        }}
-                        aria-describedby={
-                          interestError ? "interest-error" : undefined
-                        }
-                      />
-                      {index > 0 && (
-                        <button
-                          type="button"
-                          aria-label={`Remove interest ${index + 1}`}
-                          disabled={interestPending}
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded"
-                          onClick={() =>
-                            setInterests((values) =>
-                              values.filter((_, i) => i !== index),
-                            )
-                          }
-                        >
-                          <X className="h-5 w-5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-                {interestError && (
-                  <p
-                    id="interest-error"
-                    role="alert"
-                    className="text-sm text-red-700"
-                  >
-                    {interestError}
-                  </p>
-                )}
-                {interests.length < 3 && (
-                  <button
-                    type="button"
-                    disabled={interestPending}
-                    className="quiet-action -ml-2"
-                    onClick={() => setInterests((values) => [...values, ""])}
-                  >
-                    Add another interest
-                  </button>
-                )}
-                <div
-                  className="flex flex-wrap gap-2"
-                  aria-label="Topic suggestions"
-                >
-                  {TOPICS.slice(0, 6).map((topic) => (
-                    <button
-                      key={topic}
-                      type="button"
-                      disabled={
-                        interestPending ||
-                        (interests.length === 3 &&
-                          interests.every((value) => value.trim()))
-                      }
-                      className="min-h-11 rounded-full bg-gray-100 px-3 text-xs text-gray-600 hover:bg-gray-200 disabled:opacity-40"
-                      onClick={() =>
-                        setInterests((values) => {
-                          const next = [...values];
-                          const empty = next.findIndex(
-                            (value) => !value.trim(),
-                          );
-                          if (empty >= 0) next[empty] = topic;
-                          else if (next.length < 3) next.push(topic);
-                          return next;
-                        })
-                      }
-                    >
-                      {topic}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  disabled={interestPending}
-                  className="primary-action w-full"
-                >
-                  {interestPending ? "Saving…" : "Ready"}
-                </button>
-              </form>
-            ) : (
-              <div
-                className="mx-auto max-w-md space-y-3 py-12 text-center"
-                role="status"
-              >
-                <Check className="mx-auto h-8 w-8 text-green-700" />
-                <h2 className="text-2xl font-bold">You're ready</h2>
-                <p className="text-gray-600">Waiting for the host.</p>
-                <p className="text-sm text-gray-500">
-                  {me?.interests.join(" · ")}
+        {(room.state === "lobby" || room.state === "collecting_interests") &&
+          (!submittedInterests ? (
+            <form
+              className="phone-panel space-y-5"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (interestPendingRef.current) return;
+                const topics = interests.map((value) => value.trim()).filter(Boolean);
+                if (!topics.length) {
+                  setInterestError("Add at least one interest to get ready.");
+                  return;
+                }
+                if (!socket.connected) {
+                  setInterestError("Connection lost. Please try again when connected.");
+                  return;
+                }
+                setInterestError("");
+                setError("");
+                interestPendingRef.current = true;
+                setInterestPending(true);
+                socket.emit("submit_interests", { interests: topics });
+              }}
+            >
+              <header className="space-y-2">
+                <h2 className="heavy text-3xl leading-none">What are you into?</h2>
+                <p className="text-sm font-bold text-gray-600">
+                  Pick a topic for your quiz. Go specific: &quot;The Office&quot; beats &quot;TV&quot;.
                 </p>
+              </header>
+              {interests.map((interest, index) => (
+                <div key={index} className="space-y-2">
+                  <label htmlFor={`interest-${index}`} className="block text-sm font-extrabold">
+                    {index === 0 ? "Your interest" : `Interest ${index + 1} (optional)`}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id={`interest-${index}`}
+                      value={interest}
+                      disabled={interestPending}
+                      placeholder={index === 0 ? "e.g., space, baking, or basketball" : "Another thing you love"}
+                      className="field"
+                      onChange={(event) => {
+                        setInterestError("");
+                        setInterests((values) =>
+                          values.map((value, i) => (i === index ? event.target.value : value)),
+                        );
+                      }}
+                      aria-describedby={interestError ? "interest-error" : undefined}
+                    />
+                    {index > 0 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove interest ${index + 1}`}
+                        disabled={interestPending}
+                        className="flex h-11 w-11 shrink-0 items-center justify-center"
+                        onClick={() => setInterests((values) => values.filter((_, i) => i !== index))}
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {interestError && (
+                <p id="interest-error" role="alert" className="text-sm font-bold text-red-700">
+                  {interestError}
+                </p>
+              )}
+              {interests.length < 3 && (
+                <button
+                  type="button"
+                  disabled={interestPending}
+                  className="quiet-action -ml-2"
+                  onClick={() => setInterests((values) => [...values, ""])}
+                >
+                  Add another interest
+                </button>
+              )}
+              <div className="flex flex-wrap gap-2" aria-label="Topic suggestions">
+                {TOPICS.slice(0, 6).map((topic, i) => (
+                  <button
+                    key={topic}
+                    type="button"
+                    disabled={
+                      interestPending ||
+                      (interests.length === 3 && interests.every((value) => value.trim()))
+                    }
+                    className={`min-h-11 border-2 border-[color:var(--ink)] px-3 text-xs font-extrabold disabled:opacity-40 k${i % 3}`}
+                    onClick={() =>
+                      setInterests((values) => {
+                        const next = [...values];
+                        const empty = next.findIndex((value) => !value.trim());
+                        if (empty >= 0) next[empty] = topic;
+                        else if (next.length < 3) next.push(topic);
+                        return next;
+                      })
+                    }
+                  >
+                    {topic}
+                  </button>
+                ))}
               </div>
-            )}
-          </>
-        )}
+              <button disabled={interestPending} className="gold-action w-full">
+                {interestPending ? "Saving…" : "Ready"}
+              </button>
+            </form>
+          ) : (
+            <div className="phone-panel space-y-3 py-10 text-center" role="status">
+              <Check className="mx-auto h-10 w-10 text-green-700" />
+              <h2 className="heavy text-3xl">You&apos;re ready</h2>
+              <p className="font-bold text-gray-600">Waiting for the host.</p>
+              <p className="text-sm font-bold">{me?.interests.join(" · ")}</p>
+            </div>
+          ))}
 
         {(room.state === "generating" || room.state === "ready") && (
-          <div
-            className="mx-auto max-w-md space-y-6 py-12 text-center"
-            role="status"
-          >
-            <Sparkles className="mx-auto h-8 w-8" />
-            <h2 className="text-2xl font-bold">Making your quiz</h2>
-            <p className="text-sm text-gray-600">
-              Turning everyone's interests into questions. This can take a
-              minute.
+          <div className="space-y-5 py-10" role="status">
+            <h2 className="heavy text-4xl leading-none">Making your quiz</h2>
+            <p className="font-bold text-[color:var(--cobalt-pale)]">
+              Turning everyone&apos;s interests into questions. This can take a minute.
             </p>
             <div
               role="progressbar"
@@ -711,10 +891,10 @@ export function Room() {
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={progress.percent}
-              className="h-2 overflow-hidden rounded-full bg-gray-200"
+              className="h-6 border-4 border-[color:var(--ink)] bg-[color:var(--cobalt-deep)]"
             >
               <div
-                className="h-full bg-gray-800 transition-all"
+                className="h-full bg-[color:var(--pink)] transition-all"
                 style={{ width: `${Math.max(3, progress.percent)}%` }}
               />
             </div>
@@ -722,281 +902,136 @@ export function Room() {
         )}
 
         {room.state === "playing" && !question && (
-          <div className="mx-auto max-w-lg rounded-lg border-[3px] border-gray-800 bg-white p-6 text-center">
+          <div className="phone-panel text-center">
             <LoaderCircle className="mx-auto h-7 w-7 animate-spin" />
-            <h2 className="mt-3 text-xl font-bold">Loading Question</h2>
-            <p className="mt-1 text-sm text-gray-600">Please wait...</p>
+            <h2 className="heavy mt-3 text-xl">Loading question</h2>
           </div>
         )}
 
         {room.state === "playing" && question && (
-          <div className="space-y-3">
-            <div className="space-y-3">
-              <div className={`text-gray-500 ${isHost ? "py-3" : "py-2"}`}>
-                <div
-                  className={`flex items-center justify-between ${isHost ? "text-xl font-semibold" : "text-sm"}`}
-                >
-                  <span>
-                    Q{room.currentQuestion + 1}/{room.questions.length}
-                  </span>
-                  <span
-                    className={`flex items-center ${isHost ? "gap-2" : "gap-1"}`}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="heavy text-2xl text-[color:var(--gold)]">
+                Q{qNumber}
+                <span className="text-base text-[color:var(--cobalt-pale)]"> / {total}</span>
+              </span>
+              <span
+                className="heavy min-w-[64px] bg-[color:var(--pink)] px-3 py-1 text-center text-2xl text-[color:var(--ink)]"
+                role="timer"
+              >
+                {Math.ceil(timeLeft)}
+              </span>
+            </div>
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[color:var(--cobalt-pale)]">
+              {owner ? `${owner.name}'s pick` : topicLabel}
+            </div>
+            <h3 className="heavy text-2xl leading-tight">{question.text}</h3>
+            <div className="grid grid-cols-1 gap-3">
+              {question.options.map((option, i) => {
+                const chosen = selectedChoice === option;
+                return (
+                  <button
+                    key={option}
+                    onClick={() => sendAnswer(option)}
+                    disabled={Boolean(selectedChoice) || timeLeft <= 0 || answerStatus === "closed"}
+                    aria-pressed={chosen}
+                    className={`phone-answer k${i} ${chosen ? "outline outline-4 outline-offset-4 outline-white" : selectedChoice ? "opacity-40" : "active:translate-y-0.5"}`}
                   >
-                    <Timer className={isHost ? "h-6 w-6" : "h-4 w-4"} />
-                    {Math.ceil(timeLeft)}s
-                  </span>
-                </div>
-              </div>
-              <div className={`space-y-6 ${isHost ? "py-4" : "py-2"}`}>
-                <QuestionTopics
-                  interest={question.interest}
-                  subInterest={question.subInterest}
-                  isHost={isHost}
-                />
-                <h3
-                  className={
-                    isHost
-                      ? "text-3xl font-semibold leading-tight sm:text-5xl"
-                      : "text-2xl font-semibold leading-tight"
-                  }
-                >
-                  {question.text}
-                </h3>
-                {isHost ? (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {question.options.map((option) => (
-                      <div
-                        key={option}
-                        className="flex min-h-[112px] w-full items-center gap-4 rounded-lg border-2 border-gray-300 bg-gray-50 p-5 text-left"
-                      >
-                        <Circle className="h-8 w-8 shrink-0" />
-                        <span className="text-2xl font-medium leading-tight">
-                          {option}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {question.options.map((option) => (
-                      <button
-                        key={option}
-                        onClick={() => sendAnswer(option)}
-                        disabled={
-                          Boolean(selectedChoice) ||
-                          timeLeft <= 0 ||
-                          answerStatus === "closed"
-                        }
-                        aria-pressed={selectedChoice === option}
-                        className={`flex min-h-14 w-full items-center gap-3 rounded-lg border-2 p-3 text-left transition-colors ${selectedChoice === option ? "border-gray-800 bg-gray-100" : "border-gray-800 bg-white"}`}
-                      >
-                        {selectedChoice === option ? (
-                          <Check className="h-5 w-5 shrink-0" />
-                        ) : (
-                          <Circle className="h-5 w-5 shrink-0" />
-                        )}
-                        <span className="text-sm font-medium">{option}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {!isHost && (
-                  <div className="space-y-2 text-sm" role="status">
-                    {answerStatus === "pending" && <p>Submitting…</p>}
-                    {answerStatus === "accepted" && (
-                      <p className="font-medium">
-                        Answer locked. Waiting for other players.
-                      </p>
-                    )}
-                    {timeLeft <= 0 && answerStatus === "idle" && (
-                      <p>Time is up. Waiting for the answer.</p>
-                    )}
-                    {answerError && (
-                      <p className="text-red-700">{answerError}</p>
-                    )}
-                    {answerStatus === "uncertain" && timeLeft > 0 && (
-                      <button
-                        className="quiet-action"
-                        onClick={() => sendAnswer(selectedChoice, true)}
-                      >
-                        Check answer
-                      </button>
-                    )}
-                  </div>
-                )}
-                {isHost && (
-                  <div className="mt-4 py-3">
-                    <div className="mb-2 text-xl text-gray-700">
-                      Answers received: {answeredPlayers}/{herePlayers.length}
-                    </div>
-                  </div>
-                )}
-              </div>
+                    <span className="tag-box">{String(i + 1).padStart(2, "0")}</span>
+                    {option}
+                    {chosen && <Check className="absolute right-4 top-3 h-6 w-6" />}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="space-y-2 text-sm font-bold" role="status">
+              {answerStatus === "pending" && <p>Submitting…</p>}
+              {answerStatus === "accepted" && <p>Answer locked. Waiting for other players.</p>}
+              {timeLeft <= 0 && answerStatus === "idle" && <p>Time is up. Waiting for the answer.</p>}
+              {answerError && <p className="bg-white p-2 text-red-700">{answerError}</p>}
+              {answerStatus === "uncertain" && timeLeft > 0 && (
+                <button className="quiet-action" onClick={() => sendAnswer(selectedChoice, true)}>
+                  Check answer
+                </button>
+              )}
             </div>
           </div>
         )}
 
         {room.state === "revealing" && question && (
-          <div className={isHost ? "grid gap-5 lg:grid-cols-5" : "space-y-3"}>
-            <div className={`space-y-6 ${isHost ? "lg:col-span-3" : ""}`}>
-              <QuestionTopics
-                interest={question.interest}
-                subInterest={question.subInterest}
-                isHost={isHost}
-              />
-              <h3
-                className={
-                  isHost
-                    ? "text-3xl font-semibold leading-tight sm:text-5xl"
-                    : "text-2xl font-semibold leading-tight"
-                }
-              >
-                {question.text}
-              </h3>
-              <div
-                className={
-                  isHost
-                    ? "grid grid-cols-1 gap-4 sm:grid-cols-2"
-                    : "grid grid-cols-1 gap-2 sm:grid-cols-2"
-                }
-              >
-                {question.options.map((option) => {
-                  const count = room.players.filter(
-                    (player) => answers[player.id]?.choice === option,
-                  ).length;
-                  const correct = option === question.answer;
-                  const mine = !isHost && answers[playerId]?.choice === option;
-                  return (
-                    <div
-                      key={option}
-                      className={`flex items-center justify-between rounded-lg border-2 ${isHost ? "min-h-[112px] p-5" : "p-3"} ${correct ? "border-green-600 bg-green-50" : mine ? "border-gray-400 bg-gray-100" : "border-gray-200 bg-transparent text-gray-500"}`}
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <p
-                          className={
-                            isHost
-                              ? "text-2xl font-medium leading-tight"
-                              : "font-medium"
-                          }
-                        >
-                          {option}
-                        </p>
-                        <p className="text-xs font-medium">
-                          {correct ? "✓ Correct answer" : ""}
-                          {mine
-                            ? correct
-                              ? " · Your answer"
-                              : "Your answer"
-                            : ""}
-                        </p>
-                      </div>
-                      <span
-                        className="ml-3 shrink-0 text-sm"
-                        aria-label={`${count} players chose this answer`}
-                      >
-                        {count}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-              {!isHost && (
-                <p role="status" className="text-sm text-gray-600">
-                  {answers[playerId] ? "" : "No answer submitted. "}Waiting for{" "}
-                  {room.currentQuestion + 1 >= room.questions.length
-                    ? "the final results"
-                    : "the next question"}
-                  .
-                </p>
-              )}
-              {isHost && (
-                <button
-                  onClick={() => socket.emit("next_question")}
-                  className={`w-full rounded-lg bg-gray-800 font-medium text-white ${isHost ? "px-8 py-4 text-xl" : "px-6 py-3"}`}
-                >
-                  {room.currentQuestion + 1 >= room.questions.length
-                    ? "See Final Results"
-                    : "Next Question"}
-                </button>
-              )}
-            </div>
-            {isHost && (
-              <div className="lg:col-span-2 lg:border-l lg:border-gray-200 lg:pl-6">
-                <h3 className="mb-3 text-2xl font-semibold">Leaderboard</h3>
-                <div className="space-y-2">
-                  {sortedPlayers.map((player, index) => (
-                    <div
-                      key={player.id}
-                      className="flex justify-between rounded-lg border border-gray-200 px-4 py-3 text-xl"
-                    >
-                      <span>
-                        {index + 1}. {player.name}
-                      </span>
-                      <span className="font-bold">{player.score}</span>
-                    </div>
-                  ))}
+          <div className="space-y-4">
+            {(() => {
+              const earned = myAnswer
+                ? scoreAnswer(myAnswer.choice === question.answer, myAnswer.timeMs, room.timerSeconds)
+                : 0;
+              return (
+                <div className={`heavy p-4 text-center text-3xl ${earned ? "k1" : "k3"}`} role="status">
+                  {!myAnswer ? "No answer" : earned ? `Correct! +${earned}` : "Not this time"}
+                  <div className="mt-1 font-body text-sm font-extrabold">
+                    Your score: {me?.score ?? 0}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
+            <h3 className="heavy text-xl leading-tight">{question.text}</h3>
+            <div className="grid grid-cols-1 gap-2">
+              {question.options.map((option) => {
+                const count = room.players.filter((player) => answers[player.id]?.choice === option).length;
+                const correct = option === question.answer;
+                const mine = myAnswer?.choice === option;
+                return (
+                  <div
+                    key={option}
+                    className={`heavy flex items-center justify-between gap-3 p-3 ${correct ? "bg-[color:var(--ink)] text-white" : "border-4 border-[color:var(--cobalt-line)] bg-[color:var(--cobalt-deep)] text-[color:var(--cobalt-pale)]"}`}
+                  >
+                    <span className="min-w-0">
+                      {correct && (
+                        <span className="mr-2 bg-[color:var(--gold)] px-2 py-0.5 text-xs text-[color:var(--ink)]">
+                          CORRECT
+                        </span>
+                      )}
+                      {option}
+                      {mine && <span className="ml-2 text-xs opacity-80">(you)</span>}
+                    </span>
+                    <span aria-label={`${count} players chose this answer`}>{count}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p role="status" className="text-sm font-bold text-[color:var(--cobalt-pale)]">
+              Waiting for {isLast ? "the final results" : "the next question"}.
+            </p>
           </div>
         )}
 
         {room.state === "results" && (
-          <div className="mx-auto max-w-lg space-y-3">
-            <div className="space-y-1 text-center">
-              <Trophy className="mx-auto h-8 w-8" />
-              <h2 className="text-2xl font-bold">Final Results</h2>
-            </div>
-            <div className="py-4">
-              <div className="space-y-2">
-                {sortedPlayers.map((player, index) => (
-                  <div
-                    key={player.id}
-                    className="flex items-center justify-between rounded-lg border border-gray-200 px-3 py-2"
-                  >
-                    <span className="font-medium">
-                      {index + 1}. {player.name}
-                    </span>
-                    <span className="font-bold">{player.score}</span>
-                  </div>
-                ))}
-              </div>
+          <div className="space-y-4">
+            <h2 className="heavy text-4xl">Final results</h2>
+            <div className="space-y-2">
+              {sortedPlayers.map((player, index) => (
+                <div
+                  key={player.id}
+                  className={`heavy flex items-center gap-3 p-3 ${["k1", "k3", "k2"][index] ?? "border-4 border-[color:var(--cobalt-line)] bg-[color:var(--cobalt-deep)]"}`}
+                >
+                  <span className="w-6">{index + 1}</span>
+                  <Avatar players={room.players} name={player.name} size="32px" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {player.name}
+                    {player.id === playerId && " (you)"}
+                  </span>
+                  <span>{player.score}</span>
+                </div>
+              ))}
             </div>
             <div className="flex gap-3">
-              <button
-                onClick={() => {
-                  leaveRoom();
-                  navigate("/");
-                }}
-                className="flex flex-1 items-center justify-center gap-2 rounded-lg border-2 border-gray-800 bg-white px-6 py-3 text-sm font-medium"
-              >
+              <button onClick={leaveToHome} className="primary-action flex flex-1 items-center justify-center gap-2">
                 <Home className="h-4 w-4" />
                 Home
               </button>
-              {isHost ? (
-                <button
-                  onClick={() => socket.emit("collect_interests")}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-gray-800 px-6 py-3 text-sm font-medium text-white"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  Play Again
-                </button>
-              ) : (
-                <p className="flex flex-1 items-center justify-center text-center text-sm text-gray-600">
-                  Stay here: the host can start another round.
-                </p>
-              )}
+              <p className="flex flex-1 items-center justify-center text-center text-sm font-bold">
+                Stay here: the host can start another round.
+              </p>
             </div>
-          </div>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-lg bg-red-50 p-3"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-            <p className="text-sm text-red-700">{error}</p>
           </div>
         )}
       </div>
