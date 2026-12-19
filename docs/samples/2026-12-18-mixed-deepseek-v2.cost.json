@@ -1,0 +1,13 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "interests": [
+    "Taylor Swift",
+    "Star Wars",
+    "baking",
+    "basketball",
+    "Disney movies"
+  ],
+  "costUsd": 0.104009,
+  "callCount": 17,
+  "durationMs": 19829
+}

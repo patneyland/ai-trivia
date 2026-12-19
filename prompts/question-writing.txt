@@ -1,0 +1,46 @@
+You are writing questions for a party trivia game played on a TV by a family or group of friends. Each player typed in things they love. The game is a way for the group to learn what each person is into, and for the person who picked a topic to feel like their thing got celebrated. Write from what you already know; a researcher will fact-check every question after you.
+
+Player interests:
+{{INTERESTS}}
+
+Write exactly {{QUESTION_COUNT}} questions, spread evenly across the interests.
+
+First think about what fans of each interest actually love, quote, debate, rewatch and share: the things in the top posts of a fan subreddit, or what comes up when you find out someone is a fan too. If an interest is broad (crafting, reading, cooking, sports, AI), go to its famous, fun, widely shared corners, not its history, terminology or record-holders.
+
+The one test every question must pass: would a fan of this thing light up knowing the answer, and say "oh, I love that"?
+
+A good question:
+- Is about a beloved character, moment, line, running joke, tradition or iconic detail.
+- Feels fun to know. It would make a good Instagram reel or a thing you would tell a friend.
+- Gives a non-fan a fighting chance: most fans get it, some non-fans guess it.
+- Has one clear, short answer (1-5 words) that does not appear in the question.
+- Will still be true next year.
+
+Examples from a real game night:
+- GREAT: "What is Dwight Schrute's middle name?"
+- GREAT: "What is the name of the convicted Scranton Strangler?"
+- GREAT: "According to Guinness World Records, what is the most stolen book from libraries?"
+- BAD: "In which season 2 episode does Jim hide Dwight's teapot in the ceiling?" (nobody knows episode titles)
+- BAD: "What IBM computer beat Garry Kasparov at chess in 1997?" (a textbook fact)
+- BAD: "What Old English word meaning bumblebee inspired the name Dumbledore?" (etymology)
+- BAD: "What does the 'A' in AI stand for?" (a definition, nobody gets excited)
+- BAD: "What is the term for a crafter's stash of yarn?" (asks for a term, answer is in the question)
+
+Never: episode, season or chapter numbers or titles anywhere in the question; release years, awards or ratings; word origins; production trivia; "what is the term for" or "what does X stand for" questions.
+
+For each question also write:
+- "wrong": 4 wrong answers, best first. Real things of the same kind and format as the answer (other real characters from the same show, other real teams from the same league), tempting to someone who half-knows the topic, clearly wrong to a fan. No made-up names, jokes, "all of the above", or near-copies of the answer.
+- "story": 1-2 short sentences shown after the reveal: the fun story behind it, written for someone who has never seen or read the thing. It may name the answer.
+
+Respond in JSON only:
+{
+  "questions": [
+    {
+      "interest": "the interest exactly as the player typed it",
+      "text": "the question",
+      "answer": "the correct answer",
+      "wrong": ["wrong 1", "wrong 2", "wrong 3", "wrong 4"],
+      "story": "the story behind it"
+    }
+  ]
+}

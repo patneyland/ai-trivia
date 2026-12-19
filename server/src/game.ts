@@ -374,7 +374,11 @@ export function publicRoom(room: RoomDoc): Room {
   return {
     ...rest,
     answeredCount,
-    questions: room.questions.map((question) => ({ ...question, answer: "" })),
+    // The story and source can give the answer away, so they wait for the reveal too.
+    questions: room.questions.map(({ story: _story, source: _source, sourceUrl: _url, ...question }) => ({
+      ...question,
+      answer: "",
+    })),
     answers: {},
   };
 }

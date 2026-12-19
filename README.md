@@ -37,35 +37,31 @@ The host holds the authoritative game state. Players never see the correct answe
 
 This is the part worth reading the code for: `server/src/ai/pipeline.ts`.
 
-When the host starts a game, every player's interests are pooled and run through four model calls (via OpenRouter) in sequence. Each prompt lives as a plain text file under `prompts/` and is filled in at runtime.
+When the host starts a game, every player's interests are pooled and run through two steps (via OpenRouter). Each prompt is a plain text file under `prompts/`, filled in at runtime.
 
 ```
 player interests
       |
       v
-[1] topic expansion        each interest -> a handful of specific subtopics
-      |
+[1] write       one call: questions about what fans of each interest love,
+      |         each with 4 wrong answers and a short "story behind it"
       v
-[2] fact extraction        web search finds one verifiable fact per subtopic
-      |   (live web search)
+[2] fact-check  one web-searched call per question, in parallel:
+      |         confirm, fix the wording or story, or reject
       v
-[3] question formulation   facts -> clear multiple-choice question stems
-      |
-      v
-[4] distractor generation  add three plausible wrong answers per question
-      |
-      v
-validated questions -> the game
+options built and shuffled in code, balanced across interests -> the game
 ```
 
 Details that matter:
 
-- **Model:** every call goes through OpenRouter's chat completions API. The default is the open-weight `deepseek/deepseek-v4.1-flash`; set `OPENROUTER_MODEL` to use any other model. Reasoning is off by default (`OPENROUTER_REASONING=low|medium|high` turns it on).
-- **Live web search:** stage 2 is the only call with search. It uses OpenRouter's `web` plugin (5 results) so facts come from the current web rather than the model's memory. That keeps questions specific and checkable instead of generic.
-- **Zod at every stage:** each call returns JSON, which is parsed and validated against a stage-specific Zod schema before the next stage runs. The distractor stage, for example, requires exactly four options per question. A malformed response fails loudly instead of corrupting the game.
-- **Cost logging:** every call logs token counts and the real USD cost reported by OpenRouter (`usage.cost`, search fees included), tagged with the room code, run id and generation id. A per-run summary logs total calls, total tokens, and total cost. The full pipeline runs at temperature 0.4 with a 4096-token cap per call.
+- **What makes a good question:** `prompts/question-writing.txt` asks for things a fan would light up knowing (a character's middle name, a famous line), not textbook facts, episode titles, dates or word origins. It includes real hits and flops from a family playtest as examples.
+- **Model:** every call goes through OpenRouter's chat completions API. The default is `deepseek/deepseek-v4-pro`, picked from a four-model spot check (`docs/samples/spot-*.md`); set `OPENROUTER_MODEL` to use any other model. Reasoning is off by default (`OPENROUTER_REASONING=low|medium|high` turns it on; some models require it).
+- **Fact-check:** the writer works from memory and writes ~40% spares; each question is then checked with OpenRouter's `web` plugin (3 results). A rejected question, one whose answer the check wanted to change, one checked without searching, or one whose answer appears in the question is dropped. The story and source are sent to players only at reveal.
+- **Zod at every step:** each call returns JSON validated against a Zod schema. A malformed fact-check reply is retried once.
+- **Cost logging:** every call logs tokens and the real USD cost reported by OpenRouter (`usage.cost`, search fees included). A spot-check game costs about $0.14 and takes ~15 seconds.
+- **Offline review:** `npx tsx scripts/sample-questions.ts --model <id> --count 10 --out docs/samples/x.md "The Office" "Harry Potter"` writes a markdown review of kept and dropped questions with cost.
 
-Progress events stream back to the room over Socket.IO as each stage runs, so players see "Researching facts..." and "Generating answer options..." while they wait.
+Progress events stream back to the room over Socket.IO, so players see "Writing questions..." and "Fact-checking every question..." while they wait.
 
 ## Architecture
 
@@ -82,7 +78,7 @@ phones / host screen
         |
    socket handlers  ->  game rules  ->  store (memory, or Neon Postgres)
         |
-   AI pipeline  ->  OpenRouter (4 stages, web search in stage 2)
+   AI pipeline  ->  OpenRouter (write, then web-searched fact-check)
 ```
 
 Scoring is speed-based: a correct answer earns up to 1000 points scaled down by how much of the timer elapsed before you answered. Wrong or missed answers earn zero. A question reveals as soon as every player has answered, or when the timer expires.
@@ -95,7 +91,7 @@ Scoring is speed-based: a correct answer earns up to 1000 points scaled down by 
 | Frontend | React 18, Vite 5, Tailwind 3, wouter, framer-motion |
 | Realtime | Socket.IO 4.7 (client + server) |
 | Backend | Node 20, Express 4 |
-| AI | OpenRouter (plain `fetch`), default model `deepseek/deepseek-v4.1-flash`, `web` plugin |
+| AI | OpenRouter (plain `fetch`), default model `deepseek/deepseek-v4-pro`, `web` plugin |
 | Validation | Zod 3 (shared schemas) |
 | Build / deploy | npm workspaces, Vercel, Neon Postgres |
 

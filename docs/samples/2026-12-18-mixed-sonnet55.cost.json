@@ -1,0 +1,13 @@
+{
+  "model": "anthropic/claude-sonnet-5.5",
+  "interests": [
+    "Taylor Swift",
+    "Star Wars",
+    "baking",
+    "basketball",
+    "Disney movies"
+  ],
+  "costUsd": 1.145318,
+  "callCount": 17,
+  "durationMs": 42105
+}

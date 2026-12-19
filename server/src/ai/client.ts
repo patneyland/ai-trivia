@@ -1,7 +1,7 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
-// Cheap open-weight default for testing. Override with OPENROUTER_MODEL.
-export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash";
+// Default picked 2026-12-18 from a 4-model spot check (docs/samples/spot-*.md). Override with OPENROUTER_MODEL.
+export const DEFAULT_MODEL = "deepseek/deepseek-v4-pro";
 
 export function getModel(): string {
   return process.env.OPENROUTER_MODEL?.trim() || DEFAULT_MODEL;
@@ -34,6 +34,7 @@ export type ChatResult = {
 type ChatOptions = {
   prompt: string;
   webSearch?: boolean;
+  searchResults?: number;
   maxTokens?: number;
   timeoutMs?: number;
 };
@@ -46,7 +47,8 @@ function toNumber(value: unknown): number {
 export async function chat({
   prompt,
   webSearch = false,
-  maxTokens = 4096,
+  searchResults = 5,
+  maxTokens = 8192,
   timeoutMs = 120_000,
 }: ChatOptions): Promise<ChatResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
@@ -66,7 +68,7 @@ export async function chat({
   };
   if (webSearch) {
     // OpenRouter's web plugin works with any model.
-    body.plugins = [{ id: "web", max_results: 5 }];
+    body.plugins = [{ id: "web", max_results: searchResults }];
   }
 
   const response = await fetch(OPENROUTER_URL, {

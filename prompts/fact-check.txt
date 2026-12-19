@@ -1,0 +1,29 @@
+You are fact-checking one trivia question before it is shown to players. Use web search. Fan wikis, official sources and reputable news are all fine.
+
+Question: {{TEXT}}
+Proposed answer: {{ANSWER}}
+Story shown after the reveal: {{STORY}}
+
+Check:
+1. Is the proposed answer correct, and the only correct answer to the question as written?
+2. Is every claim in the question itself true (for example "whose face was never shown")?
+3. Is the story accurate?
+
+Verdicts:
+- "confirmed": answer and question are right. Fix small errors in the story if needed.
+- "corrected": the question is good but something needs fixing. Return the fixed text, answer and story. Keep it the same question; do not swap in a different topic.
+- "rejected": the answer is wrong and cannot be fixed by a small edit, there is more than one right answer, or you could not find a source that supports it.
+
+Your entire reply must be the JSON object below, with no text before or after it.
+
+Respond in JSON only:
+{
+  "searched": true if you actually used web search results for this check, false if you are going from memory,
+  "verdict": "confirmed" | "corrected" | "rejected",
+  "text": "the question (fixed if corrected)",
+  "answer": "the answer (fixed if corrected)",
+  "story": "the story (fixed if needed)",
+  "source": "the best source you found: site name and page title, e.g. Dunderpedia, \"Dwight Schrute\"",
+  "sourceUrl": "its URL",
+  "note": "one short line on what you checked or changed"
+}

@@ -1,0 +1,13 @@
+{
+  "model": "~deepseek/deepseek-pro-latest",
+  "interests": [
+    "crafting",
+    "reading",
+    "Harry Potter",
+    "The Office",
+    "AI"
+  ],
+  "costUsd": 0.138962,
+  "callCount": 15,
+  "durationMs": 12667
+}

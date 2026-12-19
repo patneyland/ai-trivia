@@ -1,0 +1,13 @@
+{
+  "model": "anthropic/claude-sonnet-5.5",
+  "interests": [
+    "crafting",
+    "reading",
+    "Harry Potter",
+    "The Office",
+    "AI"
+  ],
+  "costUsd": 0.894582,
+  "callCount": 17,
+  "durationMs": 40434
+}

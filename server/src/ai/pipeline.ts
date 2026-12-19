@@ -4,43 +4,27 @@ import { randomUUID } from "crypto";
 import { chat, getModel } from "./client";
 import { PROMPTS } from "./prompts";
 
-const TopicExpansionSchema = z.object({
-  topics: z.array(
-    z.object({
-      interest: z.string(),
-      subtopics: z.array(z.string()),
-    })
-  ),
-});
-
-const FactExtractionSchema = z.object({
-  facts: z.array(
-    z.object({
-      subtopic: z.string(),
-      fact: z.string(),
-      answer: z.string(),
-    })
-  ),
-});
-
-const QuestionFormulationSchema = z.object({
+const QuestionWritingSchema = z.object({
   questions: z.array(
     z.object({
       interest: z.string().optional(),
-      subInterest: z.string().optional(),
       text: z.string(),
       answer: z.string(),
+      wrong: z.array(z.string()).default([]),
+      story: z.string().optional(),
     })
   ),
 });
 
-const DistractorSchema = z.object({
-  questions: z.array(
-    z.object({
-      id: z.coerce.number().int(),
-      distractors: z.array(z.string()),
-    })
-  ),
+const FactCheckSchema = z.object({
+  searched: z.boolean().optional(),
+  verdict: z.enum(["confirmed", "corrected", "rejected"]),
+  text: z.string().optional(),
+  answer: z.string().optional(),
+  story: z.string().optional(),
+  source: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  note: z.string().optional(),
 });
 
 type ProgressFn = (payload: { stage: GenerationStage; message: string; percent: number }) => void;
@@ -151,10 +135,11 @@ function structuredLog(payload: Record<string, unknown>, level: "log" | "error" 
 async function callModel(
   prompt: string,
   context: ModelCallContext,
-  allowSearch = false
+  allowSearch = false,
+  searchResults = 5
 ): Promise<ModelCallResult> {
   const startedAtMs = Date.now();
-  const result = await chat({ prompt, webSearch: allowSearch });
+  const result = await chat({ prompt, webSearch: allowSearch, searchResults });
 
   structuredLog({
     event: "openrouter_cost",
@@ -193,12 +178,87 @@ async function callModel(
   };
 }
 
+// Run async work with at most `limit` in flight, keeping input order.
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+// Take questions round-robin across interests so every player's picks show up.
+function balanceByInterest<T extends { interest: string }>(items: T[], count: number): T[] {
+  const queues = new Map<string, T[]>();
+  items.forEach((item) => {
+    const queue = queues.get(item.interest) ?? [];
+    queue.push(item);
+    queues.set(item.interest, queue);
+  });
+  const picked: T[] = [];
+  while (picked.length < count && [...queues.values()].some((q) => q.length)) {
+    for (const queue of queues.values()) {
+      const item = queue.shift();
+      if (item) picked.push(item);
+      if (picked.length === count) break;
+    }
+  }
+  return picked;
+}
+
+// Debug detail about each question, for offline review (not sent to players).
+export type QuestionReview = {
+  interest: string;
+  text: string;
+  answer: string;
+  wrong: string[];
+  story: string;
+  verdict: "confirmed" | "corrected" | "rejected" | "error";
+  note: string;
+  source: string;
+  sourceUrl: string;
+  kept: boolean;
+  searched?: boolean;
+  dropReason?: string;
+};
+
+// "What is the term for a crafter's stash of yarn?" -> "Stash": the answer gives itself away.
+function answerInQuestion(text: string, answer: string): boolean {
+  const key = normalizeOption(answer);
+  if (key.length < 4) return false;
+  return normalizeOption(text).includes(key);
+}
+
+export type GenerationReport = {
+  questions: Question[];
+  reviews: QuestionReview[];
+  costUsd: number;
+  callCount: number;
+  durationMs: number;
+};
+
 export async function generateQuestions(
   interests: string[],
   questionCount: number,
   onProgress?: ProgressFn,
   logContext: GenerationLogContext = {}
 ): Promise<Question[]> {
+  const report = await generateQuestionsWithReport(interests, questionCount, onProgress, logContext);
+  return report.questions;
+}
+
+export async function generateQuestionsWithReport(
+  interests: string[],
+  questionCount: number,
+  onProgress?: ProgressFn,
+  logContext: GenerationLogContext = {}
+): Promise<GenerationReport> {
+  const startedAt = Date.now();
   const roomCode = logContext.roomCode ?? "unknown";
   const runId = logContext.runId ?? randomUUID();
   const totals = {
@@ -217,133 +277,101 @@ export async function generateQuestions(
 
   try {
   onProgress?.({
-    stage: "topic_expansion",
-    message: "Expanding topics...",
-    percent: 10,
+    stage: "question_formulation",
+    message: "Writing questions...",
+    percent: 15,
   });
 
-  const topicPrompt = interpolate(PROMPTS.topicExpansion, {
+  // Step 1: one call writes questions, wrong answers and stories, with a few
+  // spares because the fact-check drops some.
+  const writeCount = Math.min(questionCount + 6, Math.ceil(questionCount * 1.4));
+  const writePrompt = interpolate(PROMPTS.questionWriting, {
     INTERESTS: JSON.stringify(interests, null, 2),
-    QUESTION_COUNT: String(questionCount),
+    QUESTION_COUNT: String(writeCount),
   });
-  const topicResponse = await callModel(topicPrompt, {
-    stage: "topic_expansion",
+  const writeResponse = await callModel(writePrompt, {
+    stage: "question_formulation",
     roomCode,
     runId,
   });
-  addCallCost(topicResponse);
-  const topicJson = TopicExpansionSchema.parse(
-    JSON.parse(extractJson(topicResponse.text))
-  );
-  const subtopicToInterest = new Map<string, string>();
-  topicJson.topics.forEach((topic) => {
-    const interest = normalizeTopicValue(topic.interest, "General");
-    topic.subtopics.forEach((subtopic) => {
-      const normalizedSubtopic = normalizeTopicValue(subtopic, "General");
-      subtopicToInterest.set(normalizedSubtopic, interest);
-    });
-  });
-  const subtopics = topicJson.topics.flatMap((topic) =>
-    topic.subtopics.map((subtopic) => normalizeTopicValue(subtopic, "General"))
-  );
+  addCallCost(writeResponse);
+  const written = QuestionWritingSchema.parse(JSON.parse(extractJson(writeResponse.text))).questions.map((q) => ({
+    interest: normalizeTopicValue(q.interest, "General"),
+    text: q.text.trim(),
+    answer: q.answer.trim(),
+    wrong: q.wrong,
+    story: (q.story ?? "").trim(),
+  }));
 
   onProgress?.({
     stage: "fact_extraction",
-    message: "Researching facts...",
-    percent: 35,
+    message: "Fact-checking every question...",
+    percent: 50,
   });
 
-  const factPrompt = interpolate(PROMPTS.factExtraction, {
-    SUBTOPICS: JSON.stringify(subtopics, null, 2),
-  });
-  const factResponse = await callModel(
-    factPrompt,
-    {
-      stage: "fact_extraction",
-      roomCode,
-      runId,
-    },
-    true
-  );
-  addCallCost(factResponse);
-  const factJson = FactExtractionSchema.parse(JSON.parse(extractJson(factResponse.text)));
-  const enrichedFacts = factJson.facts.map((fact) => ({
-    subInterest: normalizeTopicValue(fact.subtopic, "General"),
-    interest: normalizeTopicValue(
-      subtopicToInterest.get(normalizeTopicValue(fact.subtopic, "General")),
-      "General"
-    ),
-    fact: fact.fact,
-    answer: fact.answer,
-  }));
-
-  onProgress?.({
-    stage: "question_formulation",
-    message: "Formulating questions...",
-    percent: 65,
-  });
-
-  const questionPrompt = interpolate(PROMPTS.questionFormulation, {
-    FACTS: JSON.stringify(enrichedFacts, null, 2),
-    QUESTION_COUNT: String(questionCount),
-  });
-  const questionResponse = await callModel(questionPrompt, {
-    stage: "question_formulation",
-    roomCode,
-    runId,
-  });
-  addCallCost(questionResponse);
-  const questionJson = QuestionFormulationSchema.parse(
-    JSON.parse(extractJson(questionResponse.text))
-  );
-  const normalizedQuestions = questionJson.questions.map((question, index) => ({
-    interest: normalizeTopicValue(
-      question.interest,
-      enrichedFacts[index]?.interest ?? "General"
-    ),
-    subInterest: normalizeTopicValue(
-      question.subInterest,
-      enrichedFacts[index]?.subInterest ?? "General"
-    ),
-    text: question.text,
-    answer: question.answer,
-  }));
-
-  onProgress?.({
-    stage: "distractor_generation",
-    message: "Generating answer options...",
-    percent: 85,
-  });
-
-  const distractorPrompt = interpolate(PROMPTS.distractorGeneration, {
-    QUESTIONS: JSON.stringify(
-      normalizedQuestions.map((q, id) => ({ id, text: q.text, answer: q.answer })),
-      null,
-      2
-    ),
-  });
-  const distractorResponse = await callModel(distractorPrompt, {
-    stage: "distractor_generation",
-    roomCode,
-    runId,
-  });
-  addCallCost(distractorResponse);
-  const distractorJson = DistractorSchema.parse(
-    JSON.parse(extractJson(distractorResponse.text))
-  );
-  // Join by id, keep text and answer from the question stage, build options in code.
-  const distractorsById = new Map(distractorJson.questions.map((q) => [q.id, q.distractors]));
-  const finalizedQuestions: Question[] = [];
-  normalizedQuestions.forEach((question, id) => {
-    const options = buildOptions(question.answer, distractorsById.get(id) ?? []);
-    if (!options) {
-      structuredLog(
-        { event: "question_dropped", roomCode, runId, reason: "bad_distractors", text: question.text },
-        "error"
-      );
-      return;
+  // Step 2: one web-searched check per question, in parallel.
+  const reviews: QuestionReview[] = await mapLimit(written, 6, async (q) => {
+    const base = { ...q, note: "", source: "", sourceUrl: "", kept: false };
+    try {
+      const checkPrompt = interpolate(PROMPTS.factCheck, {
+        TEXT: q.text,
+        ANSWER: q.answer,
+        STORY: q.story,
+      });
+      // Models sometimes answer a web-searched check in prose; ask once more.
+      let check: z.infer<typeof FactCheckSchema> | null = null;
+      for (let attempt = 0; attempt < 2 && !check; attempt += 1) {
+        const checkResponse = await callModel(checkPrompt, { stage: "fact_extraction", roomCode, runId }, true, 3);
+        addCallCost(checkResponse);
+        try {
+          check = FactCheckSchema.parse(JSON.parse(extractJson(checkResponse.text)));
+        } catch (parseError) {
+          if (attempt === 1) throw parseError;
+        }
+      }
+      if (!check) throw new Error("fact-check returned nothing usable");
+      // A changed answer would no longer match the wrong answers: drop it instead.
+      const answerChanged = !!check.answer && normalizeOption(check.answer) !== normalizeOption(q.answer);
+      return {
+        ...base,
+        text: check.verdict === "corrected" && check.text ? check.text.trim() : q.text,
+        story: check.story?.trim() || q.story,
+        source: check.source?.trim() ?? "",
+        sourceUrl: check.sourceUrl?.trim() ?? "",
+        note: check.note?.trim() ?? "",
+        verdict: answerChanged ? ("rejected" as const) : check.verdict,
+        searched: check.searched !== false,
+      };
+    } catch (error) {
+      return {
+        ...base,
+        verdict: "error" as const,
+        note: error instanceof Error ? error.message.slice(0, 200) : String(error),
+      };
     }
-    finalizedQuestions.push({ ...question, answer: question.answer.trim(), options });
+  });
+
+  const finalizedQuestions: Question[] = [];
+  const reviewFor = new Map<Question, QuestionReview>();
+  reviews.forEach((r) => {
+    const options = buildOptions(r.answer, r.wrong);
+    if (r.verdict === "rejected" || r.verdict === "error") r.dropReason = `fact-check ${r.verdict}`;
+    else if (!r.searched) r.dropReason = "fact-check did not search";
+    else if (answerInQuestion(r.text, r.answer)) r.dropReason = "answer is in the question";
+    else if (!options) r.dropReason = "bad wrong answers";
+    if (r.dropReason || !options) return;
+    const question: Question = {
+      interest: r.interest,
+      subInterest: r.interest,
+      text: r.text,
+      answer: r.answer,
+      options,
+      story: r.story,
+      source: r.source,
+      sourceUrl: r.sourceUrl,
+    };
+    finalizedQuestions.push(question);
+    reviewFor.set(question, r);
   });
 
   onProgress?.({
@@ -352,7 +380,14 @@ export async function generateQuestions(
     percent: 100,
   });
 
-  const outputQuestions = finalizedQuestions.slice(0, questionCount);
+  const outputQuestions = balanceByInterest(finalizedQuestions, questionCount);
+  outputQuestions.forEach((q) => {
+    const review = reviewFor.get(q);
+    if (review) review.kept = true;
+  });
+  reviews.forEach((r) => {
+    if (!r.kept && !r.dropReason) r.dropReason = "spare, not needed";
+  });
 
   structuredLog({
     event: "openrouter_cost_summary",
@@ -368,7 +403,13 @@ export async function generateQuestions(
     generatedQuestionCount: outputQuestions.length,
   });
 
-  return outputQuestions;
+  return {
+    questions: outputQuestions,
+    reviews,
+    costUsd: roundUsd(totals.totalUsd),
+    callCount: totals.callCount,
+    durationMs: Date.now() - startedAt,
+  };
   } catch (error) {
     structuredLog(
       {

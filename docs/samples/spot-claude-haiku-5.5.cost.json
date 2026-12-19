@@ -1,0 +1,13 @@
+{
+  "model": "anthropic/claude-haiku-5.5",
+  "interests": [
+    "crafting",
+    "reading",
+    "Harry Potter",
+    "The Office",
+    "AI"
+  ],
+  "costUsd": 0.301892,
+  "callCount": 16,
+  "durationMs": 23335
+}

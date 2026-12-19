@@ -17,6 +17,10 @@ export const QuestionSchema = z.object({
   text: z.string(),
   options: z.array(z.string()).length(4),
   answer: z.string(),
+  // Shown at reveal: the story behind the answer and where it was checked.
+  story: z.string().optional(),
+  source: z.string().optional(),
+  sourceUrl: z.string().optional(),
 });
 
 export const RoomStateSchema = z.enum([

@@ -8,8 +8,6 @@ function loadPrompt(filename: string): string {
 }
 
 export const PROMPTS = {
-  topicExpansion: loadPrompt("topic-expansion.txt"),
-  factExtraction: loadPrompt("fact-extraction.txt"),
-  questionFormulation: loadPrompt("question-formulation.txt"),
-  distractorGeneration: loadPrompt("distractor-generation.txt"),
+  questionWriting: loadPrompt("question-writing.txt"),
+  factCheck: loadPrompt("fact-check.txt"),
 };
