@@ -23,6 +23,9 @@ export const QuestionSchema = z.object({
   sourceUrl: z.string().optional(),
 });
 
+/** How a player rated a question after its reveal. */
+export const RatingSchema = z.enum(["bad", "okay", "great"]);
+
 export const RoomStateSchema = z.enum([
   "lobby",
   "collecting_interests",
@@ -53,6 +56,8 @@ export const RoomSchema = z.object({
       }),
     ),
   ),
+  // question index -> player id -> rating
+  ratings: z.record(z.record(RatingSchema)).default({}),
 });
 
 export const CreateRoomSchema = z.object({
@@ -80,6 +85,11 @@ export const SubmitInterestsSchema = z.object({
   interests: z.array(z.string().trim().min(1)).min(1).max(5),
 });
 
+export const RateQuestionSchema = z.object({
+  questionIndex: z.number().int().nonnegative(),
+  rating: RatingSchema,
+});
+
 export const SubmitAnswerSchema = z.object({
   questionIndex: z.number().int().nonnegative(),
   timerStartedAt: z.number().positive(),
@@ -91,3 +101,4 @@ export type Player = z.infer<typeof PlayerSchema>;
 export type Question = z.infer<typeof QuestionSchema>;
 export type RoomState = z.infer<typeof RoomStateSchema>;
 export type Room = z.infer<typeof RoomSchema>;
+export type Rating = z.infer<typeof RatingSchema>;

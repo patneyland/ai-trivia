@@ -1,5 +1,18 @@
 import type { Pool, PoolClient } from "pg";
-import { nextDue, type RoomDoc } from "./game";
+import { nextDue, type QuestionLogRow, type RoomDoc } from "./game";
+
+/** One question generation, kept for development and later training: every candidate, kept or dropped. */
+export type GenerationLogRow = {
+  gameId: string;
+  roomCode: string;
+  model: string;
+  players: { name: string; interests: string[] }[];
+  questionCount: number;
+  costUsd: number;
+  durationMs: number;
+  callCount: number;
+  reviews: unknown[];
+};
 
 // Where rooms live. Memory for tests and a single local server; Postgres (Neon) when
 // DATABASE_URL is set, so any server copy on Vercel can serve any room.
@@ -23,6 +36,9 @@ export interface Store {
   addEvent(kind: string, key: string, at: number): Promise<void>;
   countEvents(kind: string, key: string, since: number): Promise<number>;
   clearEvents(kind: string, key: string): Promise<void>;
+  /** Durable logs (kept after the room is gone). Insert or replace by key. */
+  logGeneration(row: GenerationLogRow): Promise<void>;
+  logQuestion(row: QuestionLogRow): Promise<void>;
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -31,6 +47,9 @@ export class MemoryStore implements Store {
   private rooms = new Map<string, RoomDoc>();
   private locks = new Map<string, Promise<unknown>>();
   private events: { kind: string; key: string; at: number }[] = [];
+  /** Tests read these. */
+  generationLog: GenerationLogRow[] = [];
+  questionLog = new Map<string, QuestionLogRow>();
 
   async insertRoom(room: RoomDoc) {
     if (this.rooms.has(room.code)) return false;
@@ -88,6 +107,14 @@ export class MemoryStore implements Store {
   async clearEvents(kind: string, key: string) {
     this.events = this.events.filter((e) => !(e.kind === kind && e.key === key));
   }
+
+  async logGeneration(row: GenerationLogRow) {
+    this.generationLog.push(clone(row));
+  }
+
+  async logQuestion(row: QuestionLogRow) {
+    this.questionLog.set(`${row.gameId}:${row.questionIndex}`, clone(row));
+  }
 }
 
 const SCHEMA = `
@@ -104,6 +131,33 @@ CREATE TABLE IF NOT EXISTS trivia_events (
   at   bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS trivia_events_lookup ON trivia_events (kind, key, at);
+-- Durable logs for improving the questions (and training data later). Never expire.
+CREATE TABLE IF NOT EXISTS trivia_generations (
+  game_id        text PRIMARY KEY,
+  room_code      text NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  model          text NOT NULL,
+  players        jsonb NOT NULL,
+  question_count int NOT NULL,
+  cost_usd       numeric NOT NULL,
+  duration_ms    int NOT NULL,
+  call_count     int NOT NULL,
+  reviews        jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trivia_question_log (
+  game_id        text NOT NULL,
+  question_index int  NOT NULL,
+  room_code      text NOT NULL,
+  interest       text NOT NULL,
+  picked_by      text,
+  question       jsonb NOT NULL,
+  answers        jsonb NOT NULL,
+  ratings        jsonb NOT NULL,
+  players        jsonb NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (game_id, question_index)
+);
 CREATE TABLE IF NOT EXISTS socket_io_attachments (
   id         bigserial UNIQUE,
   created_at timestamptz DEFAULT now(),
@@ -211,6 +265,48 @@ export class PgStore implements Store {
 
   async clearEvents(kind: string, key: string) {
     await this.query(`DELETE FROM trivia_events WHERE kind = $1 AND key = $2`, [kind, key]);
+  }
+
+  async logGeneration(row: GenerationLogRow) {
+    await this.query(
+      `INSERT INTO trivia_generations
+         (game_id, room_code, model, players, question_count, cost_usd, duration_ms, call_count, reviews)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (game_id) DO NOTHING`,
+      [
+        row.gameId,
+        row.roomCode,
+        row.model,
+        JSON.stringify(row.players),
+        row.questionCount,
+        row.costUsd,
+        Math.round(row.durationMs),
+        row.callCount,
+        JSON.stringify(row.reviews),
+      ],
+    );
+  }
+
+  async logQuestion(row: QuestionLogRow) {
+    await this.query(
+      `INSERT INTO trivia_question_log
+         (game_id, question_index, room_code, interest, picked_by, question, answers, ratings, players)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (game_id, question_index) DO UPDATE
+         SET answers = EXCLUDED.answers, ratings = EXCLUDED.ratings,
+             players = EXCLUDED.players, updated_at = now()`,
+      [
+        row.gameId,
+        row.questionIndex,
+        row.roomCode,
+        row.interest,
+        row.pickedBy,
+        JSON.stringify(row.question),
+        JSON.stringify(row.answers),
+        JSON.stringify(row.ratings),
+        JSON.stringify(row.players),
+      ],
+    );
   }
 
   /** Tests only: start from an empty database. */

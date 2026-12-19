@@ -55,7 +55,6 @@
     inset: 0;
     pointer-events: none;
     background:
-      radial-gradient(47vw 65vh at 4% 108%, hsl(326 100% 64% / 0.42), transparent 62%),
       radial-gradient(47vw 60vh at 100% -8%, hsl(195 100% 70% / 0.38), transparent 62%),
       radial-gradient(57vw 74vh at 55% 45%, hsl(232 100% 62% / 0.5), transparent 70%);
   }
@@ -79,7 +78,6 @@
   .setup-page {
     @apply stage flex items-center justify-center px-5 py-10;
     background:
-      radial-gradient(60vw 60vh at 4% 108%, hsl(326 100% 64% / 0.42), transparent 62%),
       radial-gradient(60vw 55vh at 100% -8%, hsl(195 100% 70% / 0.38), transparent 62%),
       var(--cobalt);
   }
@@ -388,6 +386,13 @@
     padding-bottom: calc(8 * var(--u));
   }
   .tv .row:last-child { border-bottom: 0; }
+  .tv .rated {
+    @apply heavy uppercase;
+    margin-top: calc(18 * var(--u));
+    font-size: calc(20 * var(--u));
+    letter-spacing: calc(2 * var(--u));
+    opacity: 0.75;
+  }
   .tv .row .av {
     width: calc(52 * var(--u));
     height: calc(52 * var(--u));

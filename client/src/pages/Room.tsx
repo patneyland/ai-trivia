@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
-import type { Room as RoomType } from "@trivia/shared";
+import type { Rating, Room as RoomType } from "@trivia/shared";
 import { scoreAnswer } from "@trivia/shared";
 import confetti from "canvas-confetti";
 import { QRCodeSVG } from "qrcode.react";
@@ -43,6 +43,12 @@ const TOPICS = [
 function sortByScore(players: RoomType["players"]) {
   return [...players].sort((a, b) => b.score - a.score);
 }
+
+const RATINGS: { value: Rating; label: string; color: string }[] = [
+  { value: "bad", label: "Not a good question", color: "k3" },
+  { value: "okay", label: "It was okay", color: "k2" },
+  { value: "great", label: "That was a great question", color: "k1" },
+];
 
 const AVATAR_COLORS = [
   "hsl(188 95% 42%)",
@@ -666,6 +672,10 @@ export function Room() {
                   </div>
                 ))}
               </div>
+              <div className="rated">
+                {Object.keys(room.ratings?.[String(room.currentQuestion)] ?? {}).length} of{" "}
+                {herePlayers.length} rated the question
+              </div>
             </div>
             <button onClick={() => socket.emit("next_question")} className="next">
               {isLast ? "See final results" : "Next question"}
@@ -969,6 +979,32 @@ export function Room() {
                   {!myAnswer ? "No answer" : earned ? `Correct! +${earned}` : "Not this time"}
                   <div className="mt-1 font-body text-sm font-extrabold">
                     Your score: {me?.score ?? 0}
+                  </div>
+                </div>
+              );
+            })()}
+            {(() => {
+              const mine = room.ratings?.[String(room.currentQuestion)]?.[playerId];
+              return (
+                <div className="phone-panel space-y-3" role="group" aria-label="Rate this question">
+                  <h3 className="heavy text-lg leading-none">How was that question?</h3>
+                  <div className="grid grid-cols-1 gap-2">
+                    {RATINGS.map((r) => (
+                      <button
+                        key={r.value}
+                        onClick={() =>
+                          socket.emit("rate_question", {
+                            questionIndex: room.currentQuestion,
+                            rating: r.value,
+                          })
+                        }
+                        aria-pressed={mine === r.value}
+                        className={`heavy flex min-h-12 items-center justify-between border-[3px] border-[color:var(--ink)] px-4 text-left text-sm ${r.color} ${mine && mine !== r.value ? "opacity-40" : ""}`}
+                      >
+                        {r.label}
+                        {mine === r.value && <Check className="h-5 w-5 shrink-0" />}
+                      </button>
+                    ))}
                   </div>
                 </div>
               );

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import type { Player, Question, Room } from "@trivia/shared";
+import type { Player, Question, Rating, Room } from "@trivia/shared";
 import { scoreAnswer } from "@trivia/shared";
 
 // Game rules as plain functions on a room document. No timers, no maps, no I/O:
@@ -23,6 +23,8 @@ export type RoomDoc = Room & {
   /** set while the AI is making questions */
   generationId: string;
   generatingSince: number;
+  /** id of the game now being played, for the question log; set when questions load */
+  gameId?: string;
 };
 
 export const PLAYER_GRACE_MS = Number(process.env.PLAYER_GRACE_MS) || 2 * 60_000;
@@ -67,6 +69,7 @@ export function newRoomDoc(code: string, hostId: string, socketId: string): Room
     timerStartedAt: 0,
     answeredCount: 0,
     answers: {},
+    ratings: {},
     sockets: { [hostId]: socketId },
     awayUntil: {},
     blipUntil: {},
@@ -199,6 +202,8 @@ export function resetForNewRound(room: RoomDoc) {
   room.questions = [];
   room.currentQuestion = 0;
   room.answers = {};
+  room.ratings = {};
+  room.gameId = "";
   room.timerStartedAt = 0;
   room.answeredCount = 0;
   room.generationId = "";
@@ -250,6 +255,8 @@ export function stopGenerating(room: RoomDoc) {
 
 /** Load freshly generated questions and start question 1. False if there were none. */
 export function loadQuestions(room: RoomDoc, questions: Question[], now: number): boolean {
+  room.gameId = room.generationId;
+  room.ratings = {};
   room.generationId = "";
   room.generatingSince = 0;
   room.questions = questions;
@@ -308,6 +315,66 @@ export function recordAnswer(
   room.answers[key][playerId] = payload;
 }
 
+/** A player's rating of the question just revealed. False when rating is closed. */
+export function rateQuestion(
+  room: RoomDoc,
+  playerId: string,
+  questionIndex: number,
+  rating: Rating,
+): boolean {
+  const open = room.state === "revealing" || room.state === "results";
+  if (!open || questionIndex !== room.currentQuestion) return false;
+  room.ratings ??= {};
+  (room.ratings[String(questionIndex)] ??= {})[playerId] = rating;
+  return true;
+}
+
+/** One row of the durable question log: what was asked, how each player did, what they thought. */
+export type QuestionLogRow = {
+  gameId: string;
+  roomCode: string;
+  questionIndex: number;
+  interest: string;
+  pickedBy: string | null;
+  question: Question;
+  answers: Record<string, { choice: string; timeMs: number; correct: boolean; points: number }>;
+  ratings: Record<string, Rating>;
+  players: string[];
+};
+
+/** The log row for the question on screen, once it has been revealed; null otherwise. */
+export function questionLogRow(room: RoomDoc): QuestionLogRow | null {
+  if (!room.gameId || (room.state !== "revealing" && room.state !== "results")) return null;
+  const index = room.currentQuestion;
+  const question = room.questions[index];
+  if (!question) return null;
+  const nameOf = (id: string) => room.players.find((player) => player.id === id)?.name ?? id;
+  const answers: QuestionLogRow["answers"] = {};
+  for (const [id, a] of Object.entries(room.answers[String(index)] ?? {})) {
+    const correct = a.choice === question.answer;
+    answers[nameOf(id)] = { ...a, correct, points: scoreAnswer(correct, a.timeMs, room.timerSeconds) };
+  }
+  const ratings: Record<string, Rating> = {};
+  for (const [id, rating] of Object.entries(room.ratings?.[String(index)] ?? {})) {
+    ratings[nameOf(id)] = rating;
+  }
+  const key = question.interest.trim().toLowerCase();
+  const owner = room.players.find((player) =>
+    player.interests.some((value) => value.trim().toLowerCase() === key),
+  );
+  return {
+    gameId: room.gameId,
+    roomCode: room.code,
+    questionIndex: index,
+    interest: question.interest,
+    pickedBy: owner?.name ?? null,
+    question,
+    answers,
+    ratings,
+    players: room.players.map((player) => player.name),
+  };
+}
+
 // ---- Deadlines: what timers used to do, applied whenever anyone touches the room ----
 
 export type DeadlineResult = {
@@ -364,13 +431,17 @@ export function publicRoom(room: RoomDoc): Room {
     tokens: _tokens,
     generationId: _generationId,
     generatingSince: _since,
+    gameId: _gameId,
     ...rest
   } = room;
   const answeredCount = getAnsweredCount(room);
-  if (room.state !== "playing") return { ...rest, answeredCount };
+  // Rooms saved before ratings existed have none.
+  const ratings = room.ratings ?? {};
+  if (room.state !== "playing") return { ...rest, answeredCount, ratings };
   return {
     ...rest,
     answeredCount,
+    ratings,
     // The story and source can give the answer away, so they wait for the reveal too.
     questions: room.questions.map(({ story: _story, source: _source, sourceUrl: _url, ...question }) => ({
       ...question,

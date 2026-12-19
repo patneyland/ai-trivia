@@ -3,7 +3,7 @@ You are writing questions for a party trivia game played on a TV by a family or 
 Player interests:
 {{INTERESTS}}
 
-Write exactly {{QUESTION_COUNT}} questions, spread evenly across the interests.
+Write exactly {{QUESTION_COUNT}} questions in total: for each interest above, write the number of questions given next to it.
 
 First think about what fans of each interest actually love, quote, debate, rewatch and share: the things in the top posts of a fan subreddit, or what comes up when you find out someone is a fan too. If an interest is broad (crafting, reading, cooking, sports, AI), go to its famous, fun, widely shared corners, not its history, terminology or record-holders.
 
