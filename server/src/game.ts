@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import type { Player, Question, Room } from "@trivia/shared";
+import { scoreAnswer } from "@trivia/shared";
 
 // Game rules as plain functions on a room document. No timers, no maps, no I/O:
 // the store loads a room, these change it, the store saves it. That is what lets
@@ -273,11 +274,7 @@ export function questionDeadline(room: Room): number {
   return room.timerStartedAt + room.timerSeconds * 1000;
 }
 
-export function scoreAnswer(isCorrect: boolean, timeMs: number, timerSeconds: number): number {
-  if (!isCorrect) return 0;
-  const ratio = Math.min(Math.max(timeMs / (timerSeconds * 1000), 0), 1);
-  return Math.max(0, Math.round(1000 * (1 - ratio)));
-}
+export { scoreAnswer };
 
 export function revealCurrentQuestion(room: RoomDoc) {
   const question = room.questions[room.currentQuestion];
