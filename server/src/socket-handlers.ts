@@ -6,6 +6,7 @@ import {
   RejoinRoomSchema,
   SubmitAnswerSchema,
   SubmitInterestsSchema,
+  SetAvatarSchema,
   UpdateSettingsSchema,
 } from "@trivia/shared";
 import type {
@@ -40,6 +41,7 @@ import {
   revealIfEveryoneAnswered,
   roomCodeFromToken,
   setPlayerInterests,
+  setPlayerAvatar,
   startCurrentQuestion,
   startGenerating,
   stopGenerating,
@@ -314,6 +316,16 @@ export function registerSocketHandlers(
       setPlayerInterests(room, playerId, parsed.data.interests);
     });
     if (outcome === "not player") fail("Only players can submit interests.");
+  });
+
+  on("set_avatar", async (payload) => {
+    const parsed = SetAvatarSchema.safeParse(payload);
+    if (!parsed.success) return fail("That photo could not be used. Try another.");
+    const outcome = await act((room, playerId) => {
+      if (!isPlayerInRoom(room, playerId)) return "not player" as const;
+      setPlayerAvatar(room, playerId, parsed.data);
+    });
+    if (outcome === "not player") fail("Only players can set a picture.");
   });
 
   on("start_game", async () => {

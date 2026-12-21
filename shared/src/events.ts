@@ -57,6 +57,8 @@ export type ClientToServerEvents = {
   }) => void;
   collect_interests: () => void;
   submit_interests: (payload: { interests: string[] }) => void;
+  /** Selfie or picked avatar; send neither to go back to the initial. */
+  set_avatar: (payload: { photo?: string; avatar?: string }) => void;
   start_game: () => void;
   submit_answer: (
     payload: {
