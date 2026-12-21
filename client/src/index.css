@@ -495,6 +495,81 @@
     min-width: calc(70 * var(--u));
     font-size: calc(40 * var(--u));
   }
+  .tv .streak {
+    @apply heavy inline-flex items-center;
+    font-size: calc(26 * var(--u));
+    color: var(--ink);
+    opacity: 0.75;
+  }
+  .tv .streak svg {
+    width: calc(28 * var(--u));
+    height: calc(28 * var(--u));
+  }
+  .tv .streak.hot {
+    color: #fff;
+    opacity: 1;
+    padding: calc(2 * var(--u)) calc(10 * var(--u)) calc(2 * var(--u)) calc(6 * var(--u));
+    background: linear-gradient(180deg, #ffcf3a, #ff5a1f);
+    border-radius: calc(20 * var(--u));
+    animation: flicker 0.9s ease-in-out infinite alternate;
+  }
+  .tv .sub .streak { color: var(--gold); opacity: 1; }
+  /* On a scoreboard avatar: a small pill on its bottom-right corner. */
+  .tv .row .av-wrap .streak {
+    @apply absolute;
+    right: calc(-14 * var(--u));
+    bottom: calc(-10 * var(--u));
+    font-size: calc(18 * var(--u));
+    padding: 0 calc(6 * var(--u)) 0 calc(3 * var(--u));
+    border-radius: calc(14 * var(--u));
+    background: var(--ink);
+    color: #fff;
+    opacity: 1;
+  }
+  .tv .row .av-wrap .streak.hot { background: linear-gradient(180deg, #ffcf3a, #ff5a1f); color: var(--ink); }
+  .tv .row .av-wrap .streak svg { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+  .tv .row .up {
+    @apply heavy;
+    font-size: calc(20 * var(--u));
+    color: #0b7a3b;
+  }
+  .tv .row.hot .av { box-shadow: 0 0 0 calc(4 * var(--u)) #ffcf3a, 0 0 calc(18 * var(--u)) #ff7a1f; }
+  .tv .av-wrap { @apply relative inline-flex; }
+  .tv .av-wrap .badge {
+    @apply absolute;
+    right: calc(-8 * var(--u));
+    top: calc(-12 * var(--u));
+    width: calc(24 * var(--u));
+    height: calc(24 * var(--u));
+    color: #ffb21f;
+    fill: #ff5a1f;
+    animation: flicker 0.9s ease-in-out infinite alternate;
+  }
+  .tv .av-wrap.onfire .av { box-shadow: 0 0 calc(14 * var(--u)) #ff7a1f; }
+  .tv .callout {
+    @apply heavy flex items-center uppercase;
+    gap: calc(18 * var(--u));
+    padding: calc(20 * var(--u)) calc(26 * var(--u));
+    font-size: calc(34 * var(--u));
+    line-height: 1.05;
+    background: linear-gradient(135deg, #ffcf3a, #ff5a1f);
+    color: var(--ink);
+    box-shadow: calc(8 * var(--u)) calc(8 * var(--u)) 0 var(--ink);
+    animation: pop-in 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  }
+  .tv .callout svg {
+    flex: none;
+    width: calc(64 * var(--u));
+    height: calc(64 * var(--u));
+    color: #fff;
+    animation: flicker 0.9s ease-in-out infinite alternate;
+  }
+  .tv .callout small {
+    @apply block;
+    font-size: calc(22 * var(--u));
+    letter-spacing: calc(2 * var(--u));
+    margin-top: calc(6 * var(--u));
+  }
   .tv .plist {
     @apply flex flex-col;
     gap: calc(14 * var(--u));
@@ -637,4 +712,13 @@
 @keyframes unlock-pulse {
   0%, 100% { transform: translateX(-50%) scale(1); }
   50% { transform: translateX(-50%) scale(1.05); }
+}
+.no-flexgap .tv .callout > * + * { margin-left: calc(18 * var(--u)); }
+@keyframes flicker {
+  from { transform: scale(1) rotate(-3deg); filter: brightness(1); }
+  to { transform: scale(1.12) rotate(3deg); filter: brightness(1.25); }
+}
+@keyframes pop-in {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
 }

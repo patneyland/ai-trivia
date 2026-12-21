@@ -8,6 +8,7 @@ import {
   AlertCircle,
   Camera,
   Check,
+  Flame,
   Home,
   LoaderCircle,
   RotateCcw,
@@ -189,6 +190,43 @@ function AvatarPicker({ me, players }: { me: RoomType["players"][number]; player
       {problem && <p className="text-sm font-bold text-red-700">{problem}</p>}
     </div>
   );
+}
+
+function ordinal(n: number) {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] ?? s[v] ?? s[0]);
+}
+
+/** Flame + count for 2+ correct in a row; "hot" (glowing) from 3. */
+function Streak({ n }: { n: number }) {
+  if (n < 2) return null;
+  return (
+    <span className={`streak ${n >= 3 ? "hot" : ""}`} aria-label={`${n} in a row`}>
+      <Flame />
+      {n}
+    </span>
+  );
+}
+
+/** Rank before this question's points, for the up-arrows on the reveal. */
+function previousRanks(players: RoomType["players"], earnedById: Record<string, number>) {
+  const before = [...players].sort(
+    (a, b) => b.score - (earnedById[b.id] ?? 0) - (a.score - (earnedById[a.id] ?? 0)),
+  );
+  return Object.fromEntries(before.map((p, i) => [p.id, i]));
+}
+
+/** The big moment of a reveal: someone catching fire, or a hot streak ending. */
+function streakMoment(players: RoomType["players"]) {
+  const fire = players
+    .filter((p) => p.connected && (p.streak ?? 0) >= 3)
+    .sort((a, b) => (b.streak ?? 0) - (a.streak ?? 0))[0];
+  if (fire) {
+    const n = fire.streak ?? 0;
+    return { kind: "fire" as const, name: fire.name, text: n === 3 ? "is on fire" : n >= 5 ? "is unstoppable" : "is still on fire", n };
+  }
+  return null;
 }
 
 /** The player whose interest this question came from, if one matches. */
@@ -809,7 +847,10 @@ export function Room() {
             <span className="truncate">{topicLabel}</span>
             <span className="right">
               {herePlayers.map((player) => (
-                <Avatar players={room.players} key={player.id} name={player.name} />
+                <span key={player.id} className={`av-wrap ${(player.streak ?? 0) >= 3 ? "onfire" : ""}`}>
+                  <Avatar players={room.players} name={player.name} />
+                  {(player.streak ?? 0) >= 3 && <Flame className="badge" aria-label="on fire" />}
+                </span>
               ))}
             </span>
           </div>
@@ -852,6 +893,11 @@ export function Room() {
           : 0;
         return { player, a, earned };
       });
+      const prevRank = previousRanks(
+        room.players,
+        Object.fromEntries(rows.map((row) => [row.player.id, row.earned])),
+      );
+      const moment = streakMoment(room.players);
       screen = (
         <>
           <div className="ticker">
@@ -894,9 +940,16 @@ export function Room() {
               <div className="kicker">THIS ROUND</div>
               <div className={`rows ${rows.length > 6 ? "tight" : ""}`}>
                 {rows.map(({ player, a, earned }) => (
-                  <div key={player.id} className="row">
-                    <Avatar players={room.players} name={player.name} />
+                  <div key={player.id} className={`row ${(player.streak ?? 0) >= 3 ? "hot" : ""}`}>
+                    <span className="av-wrap">
+                      <Avatar players={room.players} name={player.name} />
+                      <Streak n={player.streak ?? 0} />
+                    </span>
                     <span className="nm">{player.name}</span>
+                    {(() => {
+                      const up = (prevRank[player.id] ?? 0) - rows.findIndex((row) => row.player.id === player.id);
+                      return up > 0 ? <span className="up" aria-label={`up ${up}`}>&#9650;{up}</span> : null;
+                    })()}
                     <span className="tm">{a ? `${(a.timeMs / 1000).toFixed(1)}s` : "no answer"}</span>
                     <span className={`g ${earned ? "" : "z"}`}>+{earned}</span>
                     <span className="tot">{player.score}</span>
@@ -908,6 +961,15 @@ export function Room() {
                 {herePlayers.length} rated the question
               </div>
             </div>
+            {moment && (
+              <div className="callout" role="status">
+                <Flame />
+                <span>
+                  {moment.name} {moment.text}
+                  <small>{moment.n} in a row</small>
+                </span>
+              </div>
+            )}
             <button onClick={() => socket.emit("next_question")} className="next">
               {isLast ? "See final results" : "Next question"}
             </button>
@@ -950,6 +1012,15 @@ export function Room() {
               <div className="big" style={{ fontSize: "calc(120 * var(--u))", color: "var(--gold)" }}>
                 {winner?.name ?? "Nobody"}
               </div>
+              {(() => {
+                const best = [...room.players].sort((a, b) => (b.bestStreak ?? 0) - (a.bestStreak ?? 0))[0];
+                return best && (best.bestStreak ?? 0) >= 2 ? (
+                  <div className="sub flex items-center" style={{ gap: "calc(12 * var(--u))" }}>
+                    Longest streak: {best.name}
+                    <Streak n={best.bestStreak ?? 0} />
+                  </div>
+                ) : null;
+              })()}
             </div>
             <div className="flex flex-col" style={{ gap: "calc(20 * var(--u))" }}>
               <button onClick={() => socket.emit("collect_interests")} className="next gold">
@@ -1250,6 +1321,24 @@ export function Room() {
                   <div className="mt-1 font-body text-sm font-extrabold">
                     Your score: {me?.score ?? 0}
                   </div>
+                  {(me?.streak ?? 0) >= 2 && (
+                    <div className="mt-2 flex items-center gap-1 text-base">
+                      <Flame className="h-5 w-5" /> {me?.streak} in a row
+                      {(me?.streak ?? 0) >= 3 ? ". You're on fire!" : ""}
+                    </div>
+                  )}
+                  {(() => {
+                    const place = sortedPlayers.findIndex((p) => p.id === playerId);
+                    if (place < 0 || sortedPlayers.length < 2) return null;
+                    const ahead = sortedPlayers[place - 1];
+                    return (
+                      <div className="mt-1 font-body text-sm font-extrabold">
+                        {place === 0
+                          ? "You're in 1st place"
+                          : `${ordinal(place + 1)} place, ${ahead.score - (me?.score ?? 0)} behind ${ahead.name}`}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })()}

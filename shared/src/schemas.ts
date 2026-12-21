@@ -4,6 +4,9 @@ export const PlayerSchema = z.object({
   id: z.string(),
   name: z.string(),
   score: z.number(),
+  // Correct answers in a row, and the longest run this game.
+  streak: z.number().default(0),
+  bestStreak: z.number().default(0),
   interests: z.array(z.string()),
   isHost: z.boolean(),
   hasSubmittedInterests: z.boolean(),
