@@ -722,3 +722,85 @@
   from { transform: scale(0.6); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
 }
+
+/* ---- Making your quiz (loading screen) ---- */
+.tv .making .pct {
+  font-family: "Archivo Black", sans-serif;
+  font-size: calc(72 * var(--u));
+  line-height: 1;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.tv .making .sub { min-height: 1.3em; }
+.line-in { animation: line-in 0.45s ease both; }
+@keyframes line-in {
+  from { opacity: 0; transform: translateY(0.4em); }
+  to { opacity: 1; transform: none; }
+}
+/* Moving stripes on the bar so it reads as working even between updates. */
+.tv .progress.live > div,
+.phone-progress > div {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22) 0 14px,
+    rgba(255, 255, 255, 0) 14px 28px
+  );
+  background-size: 40px 40px;
+  animation: stripes 0.9s linear infinite;
+  transition: width 0.25s linear;
+}
+@keyframes stripes { to { background-position: 40px 0; } }
+.tv .steps { gap: calc(18 * var(--u)); }
+.tv .step {
+  gap: calc(12 * var(--u));
+  padding: calc(12 * var(--u)) calc(22 * var(--u));
+  font-weight: 800;
+  font-size: calc(28 * var(--u));
+  border: calc(4 * var(--u)) solid rgba(255, 255, 255, 0.35);
+  color: rgba(255, 255, 255, 0.6);
+}
+.tv .step svg { width: calc(32 * var(--u)); height: calc(32 * var(--u)); }
+.tv .step .num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: calc(32 * var(--u)); height: calc(32 * var(--u));
+  border-radius: 999px; border: calc(3 * var(--u)) solid currentColor;
+  font-size: calc(20 * var(--u));
+}
+.tv .step.active { background: #fff; color: var(--ink); border-color: #fff; }
+.tv .step.done { background: var(--gold); color: var(--ink); border-color: var(--gold); }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.tv .makers { gap: calc(18 * var(--u)); }
+.tv .maker {
+  position: relative;
+  gap: calc(16 * var(--u));
+  padding: calc(14 * var(--u)) calc(24 * var(--u)) calc(14 * var(--u)) calc(16 * var(--u));
+  max-width: calc(560 * var(--u));
+  transition: transform 0.3s ease;
+}
+.tv .maker .who { font-size: calc(30 * var(--u)); line-height: 1.1; }
+.tv .maker .topic { gap: calc(12 * var(--u)); font-size: calc(22 * var(--u)); font-weight: 700; }
+.tv .maker.full { transform: scale(1.04); box-shadow: 0 0 0 calc(5 * var(--u)) #fff; }
+.tv .maker .tick {
+  position: absolute; top: calc(-14 * var(--u)); right: calc(-14 * var(--u));
+  width: calc(40 * var(--u)); height: calc(40 * var(--u));
+  padding: calc(6 * var(--u)); border-radius: 999px;
+  background: #fff; color: var(--ink); animation: pop-in 0.35s ease both;
+}
+.dots { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.dots i {
+  display: block; width: 12px; height: 12px; border-radius: 999px;
+  border: 2px solid currentColor; opacity: 0.45;
+}
+.dots i.on { background: currentColor; opacity: 1; animation: pop-in 0.35s ease both; }
+.tv .dots { gap: calc(6 * var(--u)); }
+.tv .dots i { width: calc(16 * var(--u)); height: calc(16 * var(--u)); border-width: calc(3 * var(--u)); }
+.no-flexgap .tv .steps > * + *,
+.no-flexgap .tv .makers > * + * { margin-left: calc(18 * var(--u)); }
+.no-flexgap .tv .step > * + *,
+.no-flexgap .tv .maker > * + *,
+.no-flexgap .tv .maker .topic > * + * { margin-left: calc(12 * var(--u)); }
+.no-flexgap .dots i + i { margin-left: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .tv .progress.live > div, .phone-progress > div, .spin, .line-in { animation: none; }
+}
