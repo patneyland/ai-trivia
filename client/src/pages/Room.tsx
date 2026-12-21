@@ -10,6 +10,8 @@ import {
   Home,
   LoaderCircle,
   RotateCcw,
+  Volume2,
+  VolumeX,
   WifiOff,
   X,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import {
   serverConfig,
 } from "../lib/socket";
 import { formatCode } from "../lib/room-code";
+import { isMuted, onMuteChange, play, setMuted } from "../lib/sfx";
 
 const TOPICS = [
   "History",
@@ -295,6 +298,54 @@ export function Room() {
   const answeredPlayers = room?.answeredCount ?? 0;
   const submittedInterests = Boolean(me?.hasSubmittedInterests);
 
+  // ---- sound effects: the TV plays the room's sounds, phones only their own ----
+  const [muted, setMutedState] = useState(isMuted);
+  useEffect(() => onMuteChange(setMutedState), []);
+  const sfxRef = useRef({ state: "", players: -1, ready: -1, answered: 0, question: "", tick: 0 });
+  useEffect(() => {
+    if (!room) return;
+    const prev = sfxRef.current;
+    const first = prev.state === "";
+    const qKey = `${room.currentQuestion}:${room.timerStartedAt}`;
+    const lobby = room.state === "lobby" || room.state === "collecting_interests";
+    if (!first) {
+      if (isHost) {
+        if (lobby && room.players.length > prev.players && prev.players >= 0) play("join");
+        else if (lobby && readyPlayers > prev.ready && prev.ready >= 0) play("ready");
+        if (room.state === "generating" && prev.state !== "generating") play("start");
+        if (room.state === "playing" && qKey !== prev.question) play("question");
+        else if (room.state === "playing" && answeredPlayers > prev.answered) play("answered");
+        if (room.state === "revealing" && prev.state === "playing") play("reveal");
+        if (room.state === "results" && prev.state !== "results") play("fanfare");
+      } else if (room.state === "revealing" && prev.state === "playing" && question) {
+        const mine = room.answers[String(room.currentQuestion)]?.[playerId];
+        if (mine) play(mine.choice === question.answer ? "correct" : "wrong");
+      }
+    }
+    sfxRef.current = {
+      ...prev,
+      state: room.state,
+      players: room.players.length,
+      ready: readyPlayers,
+      answered: answeredPlayers,
+      question: room.state === "playing" ? qKey : prev.question,
+    };
+  }, [room, isHost, readyPlayers, answeredPlayers, question, playerId]);
+  // Countdown ticks on the TV for the last five seconds.
+  useEffect(() => {
+    if (!isHost || room?.state !== "playing") return;
+    const whole = Math.ceil(timeLeft);
+    if (whole >= 1 && whole <= 5 && whole !== sfxRef.current.tick) {
+      sfxRef.current.tick = whole;
+      play(whole === 1 ? "tickLast" : "tick");
+    }
+    if (whole === 0 && sfxRef.current.tick === 1) {
+      sfxRef.current.tick = -1;
+      play("timeUp");
+    }
+    if (whole > 5) sfxRef.current.tick = 0;
+  }, [timeLeft, isHost, room?.state]);
+
   useEffect(() => {
     if (submittedInterests) {
       interestPendingRef.current = false;
@@ -349,6 +400,7 @@ export function Room() {
     const key = `${submission.questionIndex}:${submission.timerStartedAt}`;
     submissionRef.current = submission;
     answerPendingRef.current = true;
+    if (!retry) play("tap");
     setSelectedChoice(submission.choice);
     setAnswerStatus("pending");
     setAnswerError("");
@@ -809,6 +861,13 @@ export function Room() {
         <div className="tv">
           {screen}
           {banners}
+          <button
+            className="sound-toggle"
+            onClick={() => setMuted(!muted)}
+            aria-label={muted ? "Turn sound on" : "Turn sound off"}
+          >
+            {muted ? <VolumeX /> : <Volume2 />}
+          </button>
         </div>
       </div>
     );
