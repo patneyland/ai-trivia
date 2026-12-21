@@ -22,6 +22,7 @@ import {
   getDeviceSession,
   rejoin,
   leaveRoom,
+  serverConfig,
 } from "../lib/socket";
 import { formatCode } from "../lib/room-code";
 
@@ -92,6 +93,40 @@ function pickOwner(interest: string, players: RoomType["players"]) {
   if (!key) return undefined;
   return players.find((player) =>
     player.interests.some((value) => value.trim().toLowerCase() === key),
+  );
+}
+
+/** TV lobby setting: label, minus, value, plus. */
+function Stepper(props: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  const { label, value, min, max, step, onChange } = props;
+  return (
+    <div className="stepper">
+      <span className="lbl">{label}</span>
+      <button
+        type="button"
+        aria-label={`Fewer ${label.toLowerCase()}`}
+        disabled={value <= min}
+        onClick={() => onChange(Math.max(min, value - step))}
+      >
+        &minus;
+      </button>
+      <span className="val">{value}</span>
+      <button
+        type="button"
+        aria-label={`More ${label.toLowerCase()}`}
+        disabled={value >= max}
+        onClick={() => onChange(Math.min(max, value + step))}
+      >
+        +
+      </button>
+    </div>
   );
 }
 
@@ -513,6 +548,28 @@ export function Room() {
                   Waiting for players to join...
                 </div>
               )}
+            </div>
+            <div className="settings">
+              <Stepper
+                label="Questions"
+                value={room.questionCount}
+                min={5}
+                max={serverConfig?.maxQuestions ?? 50}
+                step={1}
+                onChange={(questionCount) =>
+                  socket.emit("update_settings", { questionCount, timerSeconds: room.timerSeconds })
+                }
+              />
+              <Stepper
+                label="Seconds each"
+                value={room.timerSeconds}
+                min={20}
+                max={60}
+                step={5}
+                onChange={(timerSeconds) =>
+                  socket.emit("update_settings", { questionCount: room.questionCount, timerSeconds })
+                }
+              />
             </div>
             <button
               onClick={() => socket.emit("start_game")}

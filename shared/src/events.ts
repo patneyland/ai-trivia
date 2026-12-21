@@ -45,6 +45,7 @@ export type ClientToServerEvents = {
   create_room: (payload: {
     hostName?: string;
     questionCount?: number;
+    timerSeconds?: number;
     pin?: string;
   }) => void;
   join_room: (payload: { code: string; playerName: string }) => void;

@@ -60,9 +60,13 @@ export const RoomSchema = z.object({
   ratings: z.record(z.record(RatingSchema)).default({}),
 });
 
+/** Seconds per question: 20 to 60, in 5-second steps. */
+export const TimerSecondsSchema = z.number().int().min(20).max(60).multipleOf(5);
+
 export const CreateRoomSchema = z.object({
   hostName: z.string().min(1).max(24).optional(),
   questionCount: z.number().int().min(5).max(50).optional(),
+  timerSeconds: TimerSecondsSchema.optional(),
   // Only checked when the server sets HOST_PIN.
   pin: z.string().max(64).optional(),
 });
@@ -78,7 +82,7 @@ export const JoinRoomSchema = z.object({
 
 export const UpdateSettingsSchema = z.object({
   questionCount: z.number().int().min(5).max(50),
-  timerSeconds: z.number().int().min(10).max(45),
+  timerSeconds: TimerSecondsSchema,
 });
 
 export const SubmitInterestsSchema = z.object({
