@@ -1,0 +1,13 @@
+{
+  "model": "deepseek/deepseek-v4-pro",
+  "interests": [
+    "The Office",
+    "Accounting",
+    "Cooking",
+    "Knitting",
+    "Star Wars"
+  ],
+  "costUsd": 0.145202,
+  "callCount": 16,
+  "durationMs": 29828
+}
