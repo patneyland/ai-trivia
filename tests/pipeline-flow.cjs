@@ -29,8 +29,23 @@ const pipeline = require("../server/dist/ai/pipeline");
   assert.deepEqual(pipeline.topUpPlan(targets, [...kept, ...kept.slice(0, 5)], 10), [{ interest: "Dallas Mavericks", questions: 4 }]);
 }
 
+// Repeats: same answer, or near-identical wording, are the same question.
+{
+  const rep = pipeline.isRepeatQuestion;
+  const q = (text, answer) => ({ text, answer });
+  assert.ok(rep(q("What does Michael Scott burn on his foot in the morning?", "George Foreman Grill"),
+    q("What does Michael Scott burn on his foot, causing him to declare 'I enjoy having breakfast in bed'?", "His foot on a grill")), "same wording");
+  assert.ok(rep(q("Which Mavericks legend is known for his one-legged fadeaway?", "Dirk Nowitzki"),
+    q("Who led the Mavericks to the 2011 title?", "dirk nowitzki")), "same answer");
+  assert.ok(!rep(q("What is Dwight Schrute's middle name?", "Kurt"), q("What crop is grown on Dwight Schrute's farm?", "Beets")), "different questions, same character");
+  assert.ok(!rep(q("What kind of tea does Uncle Iroh love most?", "Jasmine"), q("What is the name of Iroh's tea shop?", "The Jasmine Dragon")), "related but different");
+}
+
 // Whole pipeline: the first round loses every Mavericks question to the fact-check.
 let writeCalls = 0;
+// Distinct made-up words so stub questions never look like repeats of each other.
+let tagN = 0;
+const tag = () => `zq${(tagN += 1)}x`;
 client.chat = async ({ prompt, webSearch }) => {
   const usage = { promptTokens: 1, completionTokens: 1, costUsd: 0.001 };
   const done = (text) => ({ text, usage, finishReason: "stop", generationId: null, model: "stub" });
@@ -44,8 +59,9 @@ client.chat = async ({ prompt, webSearch }) => {
     Array.from({ length: n }, (_, i) => ({
       interest,
       // Round one: the Mavericks questions all fail the check.
-      text: `${writeCalls === 1 && interest === "Dallas Mavericks" ? "DROP " : ""}Round ${writeCalls} ${interest} question ${i + 1}?`,
-      answer: `Answer ${writeCalls}-${i}`,
+      // Baking question 2 repeats question 1 (same answer): only one may survive.
+      text: `${writeCalls === 1 && interest === "Dallas Mavericks" ? "DROP " : ""}${interest} ${tag()} ${tag()} ${tag()}?`,
+      answer: interest === "Baking" && i === 1 ? `Answer ${writeCalls}-0 ${interest}` : `Answer ${writeCalls}-${i} ${interest}`,
       wrong: [`Wrong A ${i}`, `Wrong B ${i}`, `Wrong C ${i}`],
       story: "A fun fact.",
     })),
@@ -65,6 +81,9 @@ client.chat = async ({ prompt, webSearch }) => {
   assert.ok(checks.length >= 10, "one update per checked question");
   for (let i = 1; i < events.length; i += 1) assert.ok(events[i].percent >= events[i - 1].percent, "progress never goes backwards");
   assert.equal(events.at(-1).percent, 100);
+  const answers = report.questions.map((q) => q.answer.toLowerCase());
+  assert.equal(new Set(answers).size, answers.length, "no repeated answers in one game");
+  assert.ok(report.reviews.some((r) => r.dropReason === "repeat of another question"), "repeat was dropped");
   const lastTopics = checks.at(-1).topics;
   assert.ok(lastTopics.every((t) => t.ready <= t.wanted), "ready capped at wanted");
   assert.equal(lastTopics.reduce((n, t) => n + t.wanted, 0), 10);
@@ -77,7 +96,7 @@ client.chat = async ({ prompt, webSearch }) => {
   assert.equal(count("Space") + count("Dallas Mavericks"), 5);
   const owner = (q) => (q.interest === "Baking" ? "Lauren" : "Pat");
   for (let i = 1; i < qs.length; i += 1) assert.notEqual(owner(qs[i]), owner(qs[i - 1]), "turns alternate");
-  console.log("PASS pipeline: fact-check drops topped up to 10, every topic covered, shuffled order with turns spread out, live per-question progress.");
+  console.log("PASS pipeline: fact-check drops topped up to 10, every topic covered, shuffled order with turns spread out, live per-question progress, no repeat questions.");
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;
