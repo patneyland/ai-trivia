@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Question, GenerationStage } from "@trivia/shared";
+import type { Question, GenerationStage, GenerationProgress } from "@trivia/shared";
 import { randomUUID } from "crypto";
 import { chat, getModel } from "./client";
 import { PROMPTS } from "./prompts";
@@ -27,7 +27,7 @@ const FactCheckSchema = z.object({
   note: z.string().optional(),
 });
 
-type ProgressFn = (payload: { stage: GenerationStage; message: string; percent: number }) => void;
+type ProgressFn = (payload: GenerationProgress) => void;
 type ModelCallStage = Exclude<GenerationStage, "complete">;
 
 type Seat = { name: string; interests: string[] };
@@ -379,6 +379,15 @@ export async function generateQuestions(
   return report.questions;
 }
 
+/** Why a checked question can't be used, or undefined when it passes. */
+function dropReasonFor(r: QuestionReview): string | undefined {
+  if (r.verdict === "rejected" || r.verdict === "error") return `fact-check ${r.verdict}`;
+  if (!r.searched) return "fact-check did not search";
+  if (answerInQuestion(r.text, r.answer)) return "answer is in the question";
+  if (!buildOptions(r.answer, r.wrong)) return "bad wrong answers";
+  return undefined;
+}
+
 export async function generateQuestionsWithReport(
   interests: string[],
   questionCount: number,
@@ -411,13 +420,21 @@ export async function generateQuestionsWithReport(
   const reviews: QuestionReview[] = [];
   const finalizedQuestions: Question[] = [];
   const reviewFor = new Map<Question, QuestionReview>();
+  // Live progress for the loading screen: questions that passed, per interest.
+  const targetKeys = new Set(targets.keys());
+  const passedBy = new Map<string, number>();
+  const topicsNow = () =>
+    [...targets.entries()]
+      .filter(([, entry]) => entry.target > 0)
+      .map(([key, entry]) => ({ interest: entry.interest, ready: Math.min(passedBy.get(key) ?? 0, entry.target), wanted: entry.target }));
 
   // One round: write the plan, fact-check each question, keep the ones that pass.
   const runRound = async (plan: { interest: string; questions: number }[], topUp: boolean) => {
   onProgress?.({
     stage: "question_formulation",
     message: topUp ? "Writing a few more questions..." : "Writing questions...",
-    percent: topUp ? 70 : 15,
+    percent: topUp ? 90 : 5,
+    topics: topicsNow(),
   });
 
   // Step 1: one call writes questions, wrong answers and stories, with a few
@@ -444,11 +461,33 @@ export async function generateQuestionsWithReport(
   onProgress?.({
     stage: "fact_extraction",
     message: topUp ? "Checking the new ones..." : "Fact-checking every question...",
-    percent: topUp ? 85 : 50,
+    percent: topUp ? 92 : 50,
+    checked: 0,
+    total: written.length,
+    topics: topicsNow(),
   });
+  let checked = 0;
 
   // Step 2: one web-searched check per question, in parallel.
   const roundReviews: QuestionReview[] = await mapLimit(written, 6, async (q) => {
+    const review = await checkOne(q);
+    checked += 1;
+    if (!dropReasonFor(review)) {
+      const key = matchInterest(review.interest, targetKeys);
+      if (key) passedBy.set(key, (passedBy.get(key) ?? 0) + 1);
+    }
+    onProgress?.({
+      stage: "fact_extraction",
+      message: topUp ? "Checking the new ones..." : "Fact-checking every question...",
+      percent: topUp ? 92 + Math.round((6 * checked) / written.length) : 50 + Math.round((40 * checked) / written.length),
+      checked,
+      total: written.length,
+      topics: topicsNow(),
+    });
+    return review;
+  });
+
+  async function checkOne(q: (typeof written)[number]): Promise<QuestionReview> {
     const base = { ...q, note: "", source: "", sourceUrl: "", kept: false };
     try {
       const checkPrompt = interpolate(PROMPTS.factCheck, {
@@ -487,15 +526,12 @@ export async function generateQuestionsWithReport(
         note: error instanceof Error ? error.message.slice(0, 200) : String(error),
       };
     }
-  });
+  }
 
   reviews.push(...roundReviews);
   roundReviews.forEach((r) => {
     const options = buildOptions(r.answer, r.wrong);
-    if (r.verdict === "rejected" || r.verdict === "error") r.dropReason = `fact-check ${r.verdict}`;
-    else if (!r.searched) r.dropReason = "fact-check did not search";
-    else if (answerInQuestion(r.text, r.answer)) r.dropReason = "answer is in the question";
-    else if (!options) r.dropReason = "bad wrong answers";
+    r.dropReason = dropReasonFor(r);
     if (r.dropReason || !options) return;
     const question: Question = {
       interest: r.interest,

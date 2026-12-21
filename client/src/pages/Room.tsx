@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
-import type { Rating, Room as RoomType } from "@trivia/shared";
+import type { GenerationProgress, Rating, Room as RoomType } from "@trivia/shared";
 import { AVATARS, scoreAnswer } from "@trivia/shared";
 import confetti from "canvas-confetti";
 import { QRCodeSVG } from "qrcode.react";
@@ -112,6 +112,57 @@ function Avatar({ name, size, players }: { name: string; size?: string; players:
       {player?.avatar ?? initial(name)}
     </span>
   );
+}
+
+/**
+ * Progress that never sits still: between server updates it eases toward the next
+ * milestone (writing is one long AI call, so there is nothing to report for a while).
+ */
+function useSmoothProgress(p: GenerationProgress, active: boolean, done: boolean) {
+  const [shown, setShown] = useState(0);
+  const ref = useRef({ p, done });
+  ref.current = { p, done };
+  useEffect(() => {
+    if (!active) {
+      setShown(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      const { p: now, done: finished } = ref.current;
+      if (finished || now.percent >= 100) return setShown(100);
+      const writing = now.stage === "topic_expansion" || now.stage === "question_formulation";
+      const ceiling = writing ? (now.percent < 50 ? 46 : 97) : Math.min(98, now.percent + 5);
+      setShown((s) => Math.max(now.percent, s + Math.max(0, ceiling - s) * 0.006));
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return shown;
+}
+
+const sameTopic = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Ready/wanted for one interest, from the latest progress update. */
+function topicProgress(progress: GenerationProgress, interest: string) {
+  return progress.topics?.find((t) => sameTopic(t.interest, interest));
+}
+
+/** One dot per question the game needs from this topic; filled as each passes its fact-check. */
+function TopicDots({ ready, wanted }: { ready: number; wanted: number }) {
+  return (
+    <span className="dots" aria-label={`${ready} of ${wanted} questions ready`}>
+      {Array.from({ length: wanted }, (_, i) => (
+        <i key={i} className={i < ready ? "on" : ""} />
+      ))}
+    </span>
+  );
+}
+
+/** Which of the three steps the quiz is on: 0 writing, 1 fact-checking, 2 shuffling, 3 done. */
+function makingStep(progress: GenerationProgress, ready: boolean) {
+  if (ready) return 3;
+  if (progress.percent >= 100) return 2;
+  if (progress.stage === "fact_extraction" || progress.percent >= 50) return 1;
+  return 0;
 }
 
 /** Phone: take a selfie or pick an avatar; it becomes your icon on the TV. */
@@ -295,7 +346,7 @@ export function Room() {
     const timer = setTimeout(() => setShowOffline(true), 3000);
     return () => clearTimeout(timer);
   }, [online]);
-  const [progress, setProgress] = useState({ message: "", percent: 0 });
+  const [progress, setProgress] = useState<GenerationProgress>({ stage: "topic_expansion", message: "", percent: 0 });
   const [error, setError] = useState("");
   const [interests, setInterests] = useState([""]);
   const [selectedChoice, setSelectedChoice] = useState("");
@@ -339,8 +390,7 @@ export function Room() {
     };
 
     const onUpdated = (payload: { room: RoomType }) => setRoom(payload.room);
-    const onProgress = (payload: { message: string; percent: number }) =>
-      setProgress(payload);
+    const onProgress = (payload: GenerationProgress) => setProgress(payload);
     const onError = (payload: { message: string }) => {
       setError(payload.message);
       interestPendingRef.current = false;
@@ -428,6 +478,15 @@ export function Room() {
   const herePlayers = room
     ? room.players.filter((player) => player.connected)
     : [];
+  const making = room?.state === "generating" || room?.state === "ready";
+  const shownPercent = useSmoothProgress(progress, making, room?.state === "ready");
+  const allTopics = herePlayers.flatMap((p) => p.interests);
+  const [spot, setSpot] = useState(0);
+  useEffect(() => {
+    if (!making) return;
+    const id = window.setInterval(() => setSpot((n) => n + 1), 2600);
+    return () => window.clearInterval(id);
+  }, [making]);
   const readyPlayers = herePlayers.filter(
     (player) => player.hasSubmittedInterests,
   ).length;
@@ -444,9 +503,16 @@ export function Room() {
   const musicOn = isMusicOn();
   const blocked = audioBlocked();
   // Background music on the TV: a relaxed loop between questions, a faster one while answering.
+  // Changes that come with their own sound effect cut the old track and leave a gap for it.
+  const trackRef = useRef("");
   useEffect(() => {
     if (!isHost || !room) return setTrack(null);
-    setTrack(room.state === "playing" || room.state === "revealing" ? "game" : "lobby");
+    const s = room.state;
+    const track = s === "playing" || s === "revealing" ? "game" : s === "generating" || s === "ready" ? "loading" : "lobby";
+    const from = trackRef.current;
+    trackRef.current = track;
+    const delay = !from || from === track ? 0 : track === "loading" ? 1.6 : track === "game" ? 0.7 : s === "results" ? 2.6 : 0;
+    setTrack(track, delay);
   }, [isHost, room?.state]);
   useEffect(() => () => setTrack(null), []);
   // Full screen for a laptop driving the TV (hidden where the browser can't).
@@ -530,10 +596,10 @@ export function Room() {
   }, [room?.currentQuestion, room?.timerStartedAt]);
 
   useEffect(() => {
-    if (room?.state === "generating") {
-      setProgress({ message: "", percent: 0 });
-      setError("");
-    }
+    // Clear old progress outside the loading screen: the first update of a new
+    // round can arrive before the room itself switches to "generating".
+    if (room?.state === "generating") setError("");
+    else if (room?.state !== "ready") setProgress({ stage: "topic_expansion", message: "", percent: 0 });
   }, [room?.state]);
 
   function sendAnswer(option: string, retry = false) {
@@ -797,6 +863,21 @@ export function Room() {
         </>
       );
     } else if (room.state === "generating" || room.state === "ready") {
+      const step = makingStep(progress, room.state === "ready");
+      const topic = allTopics.length ? allTopics[spot % allTopics.length] : "";
+      const line =
+        step === 3
+          ? "Questions ready. Here we go!"
+          : step === 0
+            ? `Reading up on ${topic}...`
+            : step === 1
+              ? `Double-checking ${topic} facts...`
+              : "Shuffling the deck...";
+      const steps = [
+        "Writing questions",
+        progress.total && step === 1 ? `Fact-checking ${progress.checked ?? 0} of ${progress.total}` : "Fact-checking on the web",
+        "Shuffling the deck",
+      ];
       screen = (
         <>
           <div className="ticker">
@@ -805,35 +886,58 @@ export function Room() {
             <span>MAKING YOUR QUIZ</span>
           </div>
           <div
-            className="panel flex flex-col justify-center"
-            style={{ left: "calc(48 * var(--u))", right: "calc(48 * var(--u))", gap: "calc(36 * var(--u))" }}
+            className="panel making flex flex-col justify-center"
+            style={{ left: "calc(48 * var(--u))", right: "calc(48 * var(--u))", gap: "calc(30 * var(--u))" }}
             role="status"
           >
-            <div className="big" style={{ fontSize: "calc(130 * var(--u))" }}>
-              Making your quiz
+            <div className="flex items-end justify-between" style={{ gap: "calc(24 * var(--u))" }}>
+              <div className="big" style={{ fontSize: "calc(110 * var(--u))" }}>
+                Making your quiz
+              </div>
+              <div className="pct">{Math.floor(shownPercent)}%</div>
             </div>
-            <div className="sub">{progress.message || "Turning everyone's interests into questions..."}</div>
+            <div key={line} className="sub line-in">{line}</div>
             <div
-              className="progress"
+              className="progress live"
               role="progressbar"
               aria-label="Quiz preparation"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={progress.percent}
+              aria-valuenow={Math.floor(shownPercent)}
             >
-              <div style={{ width: `${Math.max(3, progress.percent)}%` }} />
+              <div style={{ width: `${Math.max(3, shownPercent)}%` }} />
             </div>
-            <div className="flex flex-wrap" style={{ gap: "calc(18 * var(--u))" }}>
-              {herePlayers.map((player, i) => (
-                <div
-                  key={player.id}
-                  className={`heavy flex items-center k${i % 4}`}
-                  style={{ gap: "calc(14 * var(--u))", padding: "calc(12 * var(--u)) calc(22 * var(--u))", fontSize: "calc(28 * var(--u))" }}
-                >
-                  <Avatar players={room.players} name={player.name} size="calc(44 * var(--u))" />
-                  {player.name}: {player.interests.join(", ")}
+            <div className="steps flex">
+              {steps.map((label, i) => (
+                <div key={i} className={`step flex items-center ${i < step ? "done" : i === step ? "active" : ""}`}>
+                  {i < step ? <Check /> : i === step ? <LoaderCircle className="spin" /> : <span className="num">{i + 1}</span>}
+                  <span>{label}</span>
                 </div>
               ))}
+            </div>
+            <div className="makers flex flex-wrap">
+              {herePlayers.map((player, i) => {
+                const counts = player.interests.map((interest) => topicProgress(progress, interest));
+                const full = counts.length > 0 && counts.every((c) => c && c.ready >= c.wanted);
+                return (
+                  <div key={player.id} className={`maker heavy flex items-center k${i % 4} ${full ? "full" : ""}`}>
+                    <Avatar players={room.players} name={player.name} size="calc(56 * var(--u))" />
+                    <div className="min-w-0">
+                      <div className="who">{player.name}</div>
+                      {player.interests.map((interest, j) => {
+                        const c = counts[j];
+                        return (
+                          <div key={interest} className="topic flex items-center">
+                            <span className="truncate">{interest}</span>
+                            {c && <TopicDots ready={c.ready} wanted={c.wanted} />}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {full && <Check className="tick" />}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </>
@@ -1233,22 +1337,37 @@ export function Room() {
         {(room.state === "generating" || room.state === "ready") && (
           <div className="space-y-5 py-10" role="status">
             <h2 className="heavy text-4xl leading-none">Making your quiz</h2>
-            <p className="font-bold text-[color:var(--cobalt-pale)]">
-              Turning everyone&apos;s interests into questions. This can take a minute.
+            <p key={progress.message} className="line-in font-bold text-[color:var(--cobalt-pale)]">
+              {room.state === "ready"
+                ? "Questions ready. Eyes on the TV!"
+                : progress.total && makingStep(progress, false) === 1
+                  ? `Fact-checking ${progress.checked ?? 0} of ${progress.total} questions...`
+                  : progress.message || "Turning everyone's interests into questions..."}
             </p>
             <div
               role="progressbar"
               aria-label="Quiz preparation"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={progress.percent}
-              className="h-6 border-4 border-[color:var(--ink)] bg-[color:var(--cobalt-deep)]"
+              aria-valuenow={Math.floor(shownPercent)}
+              className="phone-progress h-6 border-4 border-[color:var(--ink)] bg-[color:var(--cobalt-deep)]"
             >
-              <div
-                className="h-full bg-[color:var(--pink)] transition-all"
-                style={{ width: `${Math.max(3, progress.percent)}%` }}
-              />
+              <div className="h-full bg-[color:var(--pink)]" style={{ width: `${Math.max(3, shownPercent)}%` }} />
             </div>
+            {me && me.interests.length > 0 && (
+              <div className="phone-panel space-y-2">
+                <p className="text-xs font-black uppercase tracking-widest text-gray-500">Your questions</p>
+                {me.interests.map((interest) => {
+                  const c = topicProgress(progress, interest);
+                  return (
+                    <div key={interest} className="flex items-center justify-between gap-3">
+                      <span className="heavy truncate text-lg">{interest}</span>
+                      {c && <TopicDots ready={c.ready} wanted={c.wanted} />}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

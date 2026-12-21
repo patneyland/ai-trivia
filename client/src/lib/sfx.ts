@@ -19,7 +19,7 @@ export type Sfx =
   | "wrong"
   | "fanfare";
 
-export type Track = "lobby" | "game" | null;
+export type Track = "lobby" | "loading" | "game" | null;
 
 const MUTE_KEY = "trivia:muted";
 const MUSIC_KEY = "trivia:music";
@@ -324,7 +324,29 @@ const GAME: Song = {
   ],
 };
 
-const SONGS: Record<Exclude<Track, null>, Song> = { lobby: LOBBY, game: GAME };
+// While the quiz is being made: a soft, steady pulse in the game's key, no drums.
+// Leaves room for the start sound and builds a little anticipation.
+const LOADING: Song = {
+  bpm: 112,
+  chords: [
+    [N.A3, N.C4, N.E4],
+    [N.F3, N.A3, N.C4],
+    [N.C4, N.E4, N.G4],
+    [N.G3, N.B4 / 2, N.D3 * 2],
+  ],
+  bass: [N.A2, N.F3 / 2, N.C3, N.G3 / 2],
+  drums: false,
+  bassSteps: [0, 4, 8, 12],
+  stabSteps: [],
+  melody: [
+    N.A4, 0, N.C5, 0, N.E5, 0, 0, 0, N.A4, 0, N.C5, 0, N.E5, 0, 0, 0,
+    N.A4, 0, N.C5, 0, N.F5, 0, 0, 0, N.A4, 0, N.C5, 0, N.F5, 0, 0, 0,
+    N.G4, 0, N.C5, 0, N.E5, 0, 0, 0, N.G4, 0, N.C5, 0, N.E5, 0, 0, 0,
+    N.G4, 0, N.B4, 0, N.D5, 0, 0, 0, N.G4, 0, N.B4, 0, N.D5, 0, N.G5, 0,
+  ],
+};
+
+const SONGS: Record<Exclude<Track, null>, Song> = { lobby: LOBBY, loading: LOADING, game: GAME };
 
 let current: Track = null;
 let step = 0;
@@ -360,14 +382,29 @@ function pump() {
   }
 }
 
-/** Switch the looping background track; null stops it. Safe to call repeatedly. */
-export function setTrack(track: Track) {
+/**
+ * Switch the looping background track; null stops it. Safe to call repeatedly.
+ * With a delay, the old track cuts out at once and the new one comes in after
+ * `delay` seconds, leaving a clean gap for a sound effect.
+ */
+export function setTrack(track: Track, delay = 0) {
   if (track === current) return;
   current = track;
   step = 0;
   nextTime = 0;
   if (timer !== undefined) window.clearInterval(timer);
   timer = undefined;
+  const ac = ctx as AudioContext | null;
+  if (ac && musicBus && delay > 0 && ac.state === "running") {
+    // Silence notes the old track already scheduled, then bring the level back for the new one.
+    const now = ac.currentTime;
+    const level = muted || !musicOn ? 0 : 0.55;
+    musicBus.gain.cancelScheduledValues(now);
+    musicBus.gain.setValueAtTime(musicBus.gain.value, now);
+    musicBus.gain.linearRampToValueAtTime(0, now + 0.06);
+    musicBus.gain.setValueAtTime(level, now + Math.max(0.3, delay - 0.05));
+    nextTime = now + delay;
+  }
   if (!track) return;
   pump();
   timer = window.setInterval(pump, 50);

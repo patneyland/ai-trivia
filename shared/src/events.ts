@@ -11,6 +11,11 @@ export type GenerationProgress = {
   stage: GenerationStage;
   message: string;
   percent: number;
+  /** While fact-checking: how many of this round's questions are checked so far. */
+  checked?: number;
+  total?: number;
+  /** Per interest: questions that passed the fact-check so far, and how many the game needs. */
+  topics?: { interest: string; ready: number; wanted: number }[];
 };
 
 export type RoomJoinedPayload = {

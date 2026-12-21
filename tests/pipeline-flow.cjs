@@ -58,7 +58,16 @@ client.chat = async ({ prompt, webSearch }) => {
     { name: "Pat", interests: ["Space", "Dallas Mavericks"] },
     { name: "Lauren", interests: ["Baking"] },
   ];
-  const report = await pipeline.generateQuestionsWithReport(["Space", "Dallas Mavericks", "Baking"], 10, undefined, { players });
+  const events = [];
+  const report = await pipeline.generateQuestionsWithReport(["Space", "Dallas Mavericks", "Baking"], 10, (p) => events.push(p), { players });
+  // Loading screen: a progress update per checked question, never going backwards, ending at 100.
+  const checks = events.filter((e) => e.stage === "fact_extraction" && e.checked > 0);
+  assert.ok(checks.length >= 10, "one update per checked question");
+  for (let i = 1; i < events.length; i += 1) assert.ok(events[i].percent >= events[i - 1].percent, "progress never goes backwards");
+  assert.equal(events.at(-1).percent, 100);
+  const lastTopics = checks.at(-1).topics;
+  assert.ok(lastTopics.every((t) => t.ready <= t.wanted), "ready capped at wanted");
+  assert.equal(lastTopics.reduce((n, t) => n + t.wanted, 0), 10);
   const qs = report.questions;
   assert.equal(writeCalls, 2, "one top-up round");
   assert.equal(qs.length, 10, "full count after top-up");
@@ -68,7 +77,7 @@ client.chat = async ({ prompt, webSearch }) => {
   assert.equal(count("Space") + count("Dallas Mavericks"), 5);
   const owner = (q) => (q.interest === "Baking" ? "Lauren" : "Pat");
   for (let i = 1; i < qs.length; i += 1) assert.notEqual(owner(qs[i]), owner(qs[i - 1]), "turns alternate");
-  console.log("PASS pipeline: fact-check drops topped up to 10, every topic covered, shuffled order with turns spread out.");
+  console.log("PASS pipeline: fact-check drops topped up to 10, every topic covered, shuffled order with turns spread out, live per-question progress.");
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;
