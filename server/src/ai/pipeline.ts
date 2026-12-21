@@ -229,6 +229,67 @@ export function interestTargets(seats: Seat[], count: number): Map<string, { int
   return targets;
 }
 
+/** The seat interest a question's interest belongs to (exact, else one containing the other). */
+function matchInterest(interest: string, keys: Set<string>): string | undefined {
+  const k = topicKey(interest);
+  return keys.has(k) ? k : [...keys].find((key) => key && (k.includes(key) || key.includes(k)));
+}
+
+/**
+ * After fact-checking drops some questions: what to write again so every interest
+ * reaches its target (spares from one topic don't cover for another). Empty when
+ * every interest has enough.
+ */
+export function topUpPlan(
+  targets: Map<string, { interest: string; target: number }>,
+  kept: { interest: string }[],
+  count: number,
+): { interest: string; questions: number }[] {
+  const keys = new Set(targets.keys());
+  const have = new Map<string, number>();
+  for (const q of kept) {
+    const key = matchInterest(q.interest, keys);
+    if (key) have.set(key, (have.get(key) ?? 0) + 1);
+  }
+  const plan = [...targets.entries()]
+    .map(([key, t]) => ({ interest: t.interest, missing: t.target - (have.get(key) ?? 0) }))
+    .filter((e) => e.missing > 0)
+    .map((e) => ({ interest: e.interest, questions: e.missing + 1 }));
+  if (plan.length || kept.length >= count) return plan;
+  // Every interest is covered but the total is short: spread the rest over all of them.
+  const short = count - kept.length;
+  const all = [...targets.values()];
+  return all.map((t, i) => ({ interest: t.interest, questions: Math.floor(short / all.length) + (i < short % all.length ? 1 : 0) + 1 }));
+}
+
+/**
+ * Random order, then nudge so the same group (a player's topics) rarely comes up twice
+ * in a row. Keeps every item; only the order changes.
+ */
+export function spreadShuffle<T>(items: T[], group: (item: T) => string, rng: () => number = Math.random): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  for (let i = 1; i < out.length; i += 1) {
+    if (group(out[i]) !== group(out[i - 1])) continue;
+    const j = out.findIndex((item, idx) => idx > i && group(item) !== group(out[i - 1]));
+    if (j > 0) [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** Which seat's interest a question belongs to, for spreading turns out. */
+function ownerOf(seats: Seat[]) {
+  const keys = new Set(seats.flatMap((seat) => seat.interests.map(topicKey)));
+  return (q: { interest: string }) => {
+    const key = matchInterest(q.interest, keys);
+    const seat = key ? seats.findIndex((s) => s.interests.some((i) => topicKey(i) === key)) : -1;
+    return seat >= 0 ? `seat${seat}` : topicKey(q.interest);
+  };
+}
+
 /**
  * Pick count questions so each player gets an even share of questions about their own
  * interests, taking turns (player A, player B, A, B...). If a player's pool runs dry,
@@ -239,10 +300,7 @@ export function balanceByPlayer<T extends { interest: string }>(items: T[], seat
   const keys = new Set(seats.flatMap((seat) => seat.interests.map(topicKey)));
   const other: T[] = [];
   for (const item of items) {
-    const k = topicKey(item.interest);
-    const match = keys.has(k)
-      ? k
-      : [...keys].find((key) => key && (k.includes(key) || key.includes(k)));
+    const match = matchInterest(item.interest, keys);
     if (match) {
       const pool = pools.get(match) ?? [];
       pool.push(item);
@@ -345,18 +403,25 @@ export async function generateQuestionsWithReport(
   };
 
   try {
+  const seats = seatsFor(interests, logContext.players);
+  const targets = interestTargets(seats, questionCount);
+  const plan = [...targets.values()]
+    .filter((entry) => entry.target > 0)
+    .map((entry) => ({ interest: entry.interest, questions: entry.target + Math.max(1, Math.ceil(entry.target * 0.4)) }));
+  const reviews: QuestionReview[] = [];
+  const finalizedQuestions: Question[] = [];
+  const reviewFor = new Map<Question, QuestionReview>();
+
+  // One round: write the plan, fact-check each question, keep the ones that pass.
+  const runRound = async (plan: { interest: string; questions: number }[], topUp: boolean) => {
   onProgress?.({
     stage: "question_formulation",
-    message: "Writing questions...",
-    percent: 15,
+    message: topUp ? "Writing a few more questions..." : "Writing questions...",
+    percent: topUp ? 70 : 15,
   });
 
   // Step 1: one call writes questions, wrong answers and stories, with a few
   // spares because the fact-check drops some.
-  const seats = seatsFor(interests, logContext.players);
-  const plan = [...interestTargets(seats, questionCount).values()]
-    .filter((entry) => entry.target > 0)
-    .map((entry) => ({ interest: entry.interest, questions: entry.target + Math.max(1, Math.ceil(entry.target * 0.4)) }));
   const writeCount = plan.reduce((sum, entry) => sum + entry.questions, 0);
   const writePrompt = interpolate(PROMPTS.questionWriting, {
     INTERESTS: JSON.stringify(plan, null, 2),
@@ -378,12 +443,12 @@ export async function generateQuestionsWithReport(
 
   onProgress?.({
     stage: "fact_extraction",
-    message: "Fact-checking every question...",
-    percent: 50,
+    message: topUp ? "Checking the new ones..." : "Fact-checking every question...",
+    percent: topUp ? 85 : 50,
   });
 
   // Step 2: one web-searched check per question, in parallel.
-  const reviews: QuestionReview[] = await mapLimit(written, 6, async (q) => {
+  const roundReviews: QuestionReview[] = await mapLimit(written, 6, async (q) => {
     const base = { ...q, note: "", source: "", sourceUrl: "", kept: false };
     try {
       const checkPrompt = interpolate(PROMPTS.factCheck, {
@@ -424,9 +489,8 @@ export async function generateQuestionsWithReport(
     }
   });
 
-  const finalizedQuestions: Question[] = [];
-  const reviewFor = new Map<Question, QuestionReview>();
-  reviews.forEach((r) => {
+  reviews.push(...roundReviews);
+  roundReviews.forEach((r) => {
     const options = buildOptions(r.answer, r.wrong);
     if (r.verdict === "rejected" || r.verdict === "error") r.dropReason = `fact-check ${r.verdict}`;
     else if (!r.searched) r.dropReason = "fact-check did not search";
@@ -447,13 +511,28 @@ export async function generateQuestionsWithReport(
     reviewFor.set(question, r);
   });
 
+  };
+
+  await runRound(plan, false);
+  // The fact-check can drop more than the spares cover: write what's missing once more.
+  const shortfall = topUpPlan(targets, finalizedQuestions, questionCount);
+  if (shortfall.length) {
+    try {
+      await runRound(shortfall, true);
+    } catch (error) {
+      // A short game beats no game: keep what passed the first round.
+      structuredLog({ event: "top_up_failed", roomCode, runId, error: error instanceof Error ? error.message : String(error) }, "error");
+    }
+  }
+
   onProgress?.({
     stage: "complete",
     message: "Questions ready!",
     percent: 100,
   });
 
-  const outputQuestions = balanceByPlayer(finalizedQuestions, seats, questionCount);
+  // Which questions: an even share per player. Then a random order, spreading turns out.
+  const outputQuestions = spreadShuffle(balanceByPlayer(finalizedQuestions, seats, questionCount), ownerOf(seats));
   outputQuestions.forEach((q) => {
     const review = reviewFor.get(q);
     if (review) review.kept = true;
