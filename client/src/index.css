@@ -60,9 +60,13 @@
       radial-gradient(47vw 60vh at 100% -8%, hsl(195 100% 70% / 0.38), transparent 62%),
       radial-gradient(57vw 74vh at 55% 45%, hsl(232 100% 62% / 0.5), transparent 70%);
   }
+  /* A square wider than the screen's diagonal, so the rays reach every corner at any
+     angle of the spin. Fixed to the screen, so a long phone page can't outgrow it. */
   .stage-rays {
-    position: absolute;
-    top: -40%; right: -40%; bottom: -40%; left: -40%;
+    position: fixed;
+    top: 50%; left: 50%;
+    width: 142vmax; height: 142vmax;
+    margin: -71vmax 0 0 -71vmax;
     pointer-events: none;
     background: repeating-conic-gradient(
       from 0deg at 50% 50%,
