@@ -1,0 +1,13 @@
+{
+  "model": "deepseek/deepseek-v4-pro",
+  "interests": [
+    "Accounting",
+    "Avatar: The Last Airbender",
+    "Dallas Mavericks",
+    "Baking",
+    "Taylor Swift"
+  ],
+  "costUsd": 0.231392,
+  "callCount": 25,
+  "durationMs": 75282
+}

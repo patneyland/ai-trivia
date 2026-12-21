@@ -15,6 +15,7 @@ A good question:
 - Gives a non-fan a fighting chance: most fans get it, some non-fans guess it.
 - Has one clear, short answer (1-5 words) that does not appear in the question.
 - Will still be true next year.
+- Stays inside the interest the player typed. Do not reach it through a show, movie or book that is really about something else: for "Accounting", a question about an accountant character on The Office or Parks and Recreation is off-topic. For a job or a serious subject, find the stories people in that world love to tell: famous scandals, legends, rituals, things that only happen there.
 
 Examples from a real game night:
 - GREAT: "What is Dwight Schrute's middle name?"
@@ -25,8 +26,9 @@ Examples from a real game night:
 - BAD: "What Old English word meaning bumblebee inspired the name Dumbledore?" (etymology)
 - BAD: "What does the 'A' in AI stand for?" (a definition, nobody gets excited)
 - BAD: "What is the term for a crafter's stash of yarn?" (asks for a term, answer is in the question)
+- BAD, for the interest "Accounting": "Which Office character is the Dunder Mifflin accountant who loves cats?" (a question about The Office, not accounting)
 
-Never: episode, season or chapter numbers or titles anywhere in the question; release years, awards or ratings; word origins; production trivia; "what is the term for" or "what does X stand for" questions.
+Never: episode, season or chapter numbers or titles anywhere in the question; release years, awards or ratings; word origins; production trivia; "what is the term for", "what do X call" or "what does X stand for" questions.
 
 For each question also write:
 - "wrong": 4 wrong answers, best first. Real things of the same kind and format as the answer (other real characters from the same show, other real teams from the same league), tempting to someone who half-knows the topic, clearly wrong to a fan. No made-up names, jokes, "all of the above", or near-copies of the answer.
