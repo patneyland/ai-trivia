@@ -11,6 +11,9 @@ import {
   Home,
   LoaderCircle,
   RotateCcw,
+  Maximize,
+  Minimize,
+  Music,
   Volume2,
   VolumeX,
   WifiOff,
@@ -29,7 +32,17 @@ import {
 } from "../lib/socket";
 import { formatCode } from "../lib/room-code";
 import { photoToAvatar } from "../lib/selfie";
-import { isMuted, onMuteChange, play, setMuted } from "../lib/sfx";
+import {
+  audioBlocked,
+  enableAudio,
+  isMusicOn,
+  isMuted,
+  onAudioState,
+  play,
+  setMusicOn,
+  setMuted,
+  setTrack,
+} from "../lib/sfx";
 
 const TOPICS = [
   "History",
@@ -387,8 +400,29 @@ export function Room() {
   const submittedInterests = Boolean(me?.hasSubmittedInterests);
 
   // ---- sound effects: the TV plays the room's sounds, phones only their own ----
-  const [muted, setMutedState] = useState(isMuted);
-  useEffect(() => onMuteChange(setMutedState), []);
+  const [, setAudioTick] = useState(0);
+  useEffect(() => onAudioState(() => setAudioTick((n) => n + 1)), []);
+  const muted = isMuted();
+  const musicOn = isMusicOn();
+  const blocked = audioBlocked();
+  // Background music on the TV: a relaxed loop between questions, a faster one while answering.
+  useEffect(() => {
+    if (!isHost || !room) return setTrack(null);
+    setTrack(room.state === "playing" || room.state === "revealing" ? "game" : "lobby");
+  }, [isHost, room?.state]);
+  useEffect(() => () => setTrack(null), []);
+  // Full screen for a laptop driving the TV (hidden where the browser can't).
+  const canFullscreen = typeof document !== "undefined" && !!document.fullscreenEnabled;
+  const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
+  useEffect(() => {
+    const onChange = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  function toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen().catch(() => {});
+  }
   const sfxRef = useRef({ state: "", players: -1, ready: -1, answered: 0, question: "", tick: 0 });
   useEffect(() => {
     if (!room) return;
@@ -949,13 +983,42 @@ export function Room() {
         <div className="tv">
           {screen}
           {banners}
-          <button
-            className="sound-toggle"
-            onClick={() => setMuted(!muted)}
-            aria-label={muted ? "Turn sound on" : "Turn sound off"}
-          >
-            {muted ? <VolumeX /> : <Volume2 />}
-          </button>
+          <div className="sound-controls">
+            <button
+              onClick={() => setMuted(!muted)}
+              aria-label={muted ? "Turn sound on" : "Turn sound off"}
+              aria-pressed={!muted}
+            >
+              {muted ? <VolumeX /> : <Volume2 />}
+            </button>
+            <button
+              onClick={() => setMusicOn(!musicOn)}
+              aria-label={musicOn ? "Turn music off" : "Turn music on"}
+              aria-pressed={musicOn}
+              className={musicOn && !muted ? "" : "off"}
+            >
+              <Music />
+            </button>
+            {canFullscreen && (
+              <button
+                onClick={toggleFullscreen}
+                aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+              >
+                {fullscreen ? <Minimize /> : <Maximize />}
+              </button>
+            )}
+          </div>
+          {blocked && !muted && (
+            <button
+              className="sound-unlock"
+              onClick={() => {
+                enableAudio();
+                window.setTimeout(() => play("ready"), 120);
+              }}
+            >
+              <Volume2 /> Click to turn on sound
+            </button>
+          )}
         </div>
       </div>
     );

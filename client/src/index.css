@@ -547,17 +547,41 @@
     z-index: 5;
   }
   .tv .banner.err { background: var(--tomato); }
-  .tv .sound-toggle {
-    @apply absolute flex items-center justify-center;
+  .tv .sound-controls {
+    @apply absolute flex items-center;
     left: calc(48 * var(--u));
     bottom: calc(6 * var(--u));
+    gap: calc(16 * var(--u));
+  }
+  .tv .sound-controls button {
     width: calc(36 * var(--u));
     height: calc(36 * var(--u));
     color: var(--cobalt-pale);
   }
-  .tv .sound-toggle svg {
+  .tv .sound-controls button.off { opacity: 0.4; }
+  .tv .sound-controls svg,
+  .tv .sound-unlock svg {
     width: 100%;
     height: 100%;
+  }
+  .tv .sound-unlock {
+    @apply heavy absolute flex items-center uppercase;
+    left: 50%;
+    top: calc(92 * var(--u));
+    transform: translateX(-50%);
+    gap: calc(16 * var(--u));
+    padding: calc(18 * var(--u)) calc(34 * var(--u));
+    font-size: calc(30 * var(--u));
+    letter-spacing: calc(2 * var(--u));
+    background: var(--gold);
+    color: var(--ink);
+    box-shadow: calc(8 * var(--u)) calc(8 * var(--u)) 0 var(--ink);
+    z-index: 5;
+    animation: unlock-pulse 1.4s ease-in-out infinite;
+  }
+  .tv .sound-unlock svg {
+    width: calc(40 * var(--u));
+    height: calc(40 * var(--u));
   }
   .tv .quiet {
     @apply absolute font-bold underline underline-offset-4;
@@ -608,3 +632,9 @@
 .no-flexgap .tv .stepper > * + * { margin-left: calc(14 * var(--u)); }
 /* Lobby panels set their column gap inline (24u). */
 .no-flexgap .tv .panel[class~="flex-col"] > * + * { margin-top: calc(24 * var(--u)); }
+.no-flexgap .tv .sound-controls > * + * { margin-left: calc(16 * var(--u)); }
+.no-flexgap .tv .sound-unlock > * + * { margin-left: calc(16 * var(--u)); }
+@keyframes unlock-pulse {
+  0%, 100% { transform: translateX(-50%) scale(1); }
+  50% { transform: translateX(-50%) scale(1.05); }
+}
