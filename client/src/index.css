@@ -541,6 +541,18 @@
     z-index: 5;
   }
   .tv .banner.err { background: var(--tomato); }
+  .tv .sound-toggle {
+    @apply absolute flex items-center justify-center;
+    left: calc(48 * var(--u));
+    bottom: calc(6 * var(--u));
+    width: calc(36 * var(--u));
+    height: calc(36 * var(--u));
+    color: var(--cobalt-pale);
+  }
+  .tv .sound-toggle svg {
+    width: 100%;
+    height: 100%;
+  }
   .tv .quiet {
     @apply absolute font-bold underline underline-offset-4;
     right: calc(48 * var(--u));
