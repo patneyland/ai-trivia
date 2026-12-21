@@ -141,6 +141,8 @@ async function run() {
     room = (await revealed).room;
     assert.equal(room.questions[0].answer, "Mars");
     assert.equal(room.answeredCount, 2);
+    // Both got it right: a streak of one each.
+    assert.deepEqual(room.players.map((p) => [p.streak, p.bestStreak]), [[1, 1], [1, 1]]);
     const firstScore = room.players[0].score;
     assert.deepEqual(await submit(a, payload), {
       accepted: true,

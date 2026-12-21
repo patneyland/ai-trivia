@@ -120,6 +120,8 @@ export function addPlayer(room: RoomDoc, playerId: string, name: string, socketI
     id: playerId,
     name,
     score: 0,
+    streak: 0,
+    bestStreak: 0,
     interests: [],
     isHost: false,
     hasSubmittedInterests: false,
@@ -221,6 +223,8 @@ export function resetForNewRound(room: RoomDoc) {
   room.players = room.players.map((player) => ({
     ...player,
     score: 0,
+    streak: 0,
+    bestStreak: 0,
     interests: [],
     hasSubmittedInterests: false,
   }));
@@ -299,13 +303,12 @@ export function revealCurrentQuestion(room: RoomDoc) {
   const answers = room.answers[String(room.currentQuestion)] ?? {};
   room.players = room.players.map((player) => {
     const submission = answers[player.id];
-    if (!submission) return player;
-    const earned = scoreAnswer(
-      submission.choice === question.answer,
-      submission.timeMs,
-      room.timerSeconds,
-    );
-    return { ...player, score: player.score + earned };
+    const correct = !!submission && submission.choice === question.answer;
+    // No answer breaks a streak too.
+    const streak = correct ? (player.streak ?? 0) + 1 : 0;
+    const bestStreak = Math.max(player.bestStreak ?? 0, streak);
+    const earned = submission ? scoreAnswer(correct, submission.timeMs, room.timerSeconds) : 0;
+    return { ...player, score: player.score + earned, streak, bestStreak };
   });
   room.state = "revealing";
 }
