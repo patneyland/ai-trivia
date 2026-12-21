@@ -45,14 +45,16 @@
   /* ---------- shared stage background ---------- */
   .stage {
     position: relative;
+    min-height: 100vh;
     min-height: 100dvh;
+    overflow: hidden;
     overflow: clip;
     background: var(--cobalt);
     color: #fff;
   }
   .stage-glow {
     position: absolute;
-    inset: 0;
+    top: 0; right: 0; bottom: 0; left: 0;
     pointer-events: none;
     background:
       radial-gradient(47vw 60vh at 100% -8%, hsl(195 100% 70% / 0.38), transparent 62%),
@@ -60,7 +62,7 @@
   }
   .stage-rays {
     position: absolute;
-    inset: -40%;
+    top: -40%; right: -40%; bottom: -40%; left: -40%;
     pointer-events: none;
     background: repeating-conic-gradient(
       from 0deg at 50% 50%,
@@ -138,7 +140,9 @@
 
   /* ---------- phone ---------- */
   .phone-shell {
-    @apply relative mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col gap-5 px-4 pb-8 pt-4;
+    @apply relative mx-auto flex w-full max-w-lg flex-col gap-5 px-4 pb-8 pt-4;
+    min-height: 100vh;
+    min-height: 100dvh;
   }
   .phone-ticker {
     @apply heavy flex items-center justify-between gap-3 px-4 py-3 text-sm tracking-wider;
@@ -157,9 +161,12 @@
 
   /* ---------- TV (host) frame: a 1920x1080 canvas scaled to fit ---------- */
   .tv-viewport {
-    @apply stage flex h-[100dvh] items-center justify-center;
+    @apply stage flex items-center justify-center;
+    height: 100vh;
+    height: 100dvh;
     min-height: 0;
-    --u: min(calc(100vw / 1920), calc(100dvh / 1080));
+    /* --u-js is set by lib/tv-compat.ts; min() and dvh are the fallback for no JS */
+    --u: var(--u-js, min(calc(100vw / 1920), calc(100dvh / 1080)));
   }
   .tv {
     position: relative;
@@ -535,3 +542,18 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- flex gap fallback for old TV browsers (html.no-flexgap, see lib/tv-compat.ts) ---------- */
+.no-flexgap .tv .ticker > * + * { margin-left: calc(34 * var(--u)); }
+.no-flexgap .tv .ticker .right > * + * { margin-left: calc(14 * var(--u)); }
+.no-flexgap .tv .pick > * + * { margin-left: calc(14 * var(--u)); }
+.no-flexgap .tv .blk .c > * + * { margin-left: calc(10 * var(--u)); }
+.no-flexgap .tv .row > * + * { margin-left: calc(16 * var(--u)); }
+.no-flexgap .tv .prow > * + * { margin-left: calc(22 * var(--u)); }
+.no-flexgap .tv .banner > * + * { margin-left: calc(10 * var(--u)); }
+.no-flexgap .tv .side > * + * { margin-top: calc(22 * var(--u)); }
+.no-flexgap .tv .rows > * + * { margin-top: calc(26 * var(--u)); }
+.no-flexgap .tv .plist > * + * { margin-top: calc(14 * var(--u)); }
+.no-flexgap .tv .ticker > .right,
+.no-flexgap .tv .prow > .st,
+.no-flexgap .tv .prow > .score { margin-left: auto; }
