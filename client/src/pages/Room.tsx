@@ -588,7 +588,7 @@ export function Room() {
           </div>
           <div className="pick">
             {owner && <Avatar players={room.players} name={owner.name} />}
-            {owner ? `${owner.name}'s pick` : topicLabel} &middot; question {qNumber} of {total}
+            <span>{owner ? `${owner.name}'s pick` : topicLabel} &middot; question {qNumber} of {total}</span>
           </div>
           <div className="clock" role="timer" aria-label={`${Math.ceil(timeLeft)} seconds left`}>
             <div className="n">{Math.ceil(timeLeft)}</div>
@@ -651,7 +651,7 @@ export function Room() {
                     {pickers.slice(0, win ? 6 : 2).map((player) => (
                       <Avatar players={room.players} key={player.id} name={player.name} />
                     ))}
-                    {pickers.length}
+                    <span>{pickers.length}</span>
                   </div>
                   {option}
                 </div>
