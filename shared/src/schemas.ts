@@ -9,6 +9,9 @@ export const PlayerSchema = z.object({
   hasSubmittedInterests: z.boolean(),
   // false while the player's phone is away (sleep, refresh, network drop)
   connected: z.boolean(),
+  // Their icon: a selfie (small JPEG data URL) or a picked avatar. Neither: their initial.
+  photo: z.string().optional(),
+  avatar: z.string().optional(),
 });
 
 export const QuestionSchema = z.object({
@@ -83,6 +86,22 @@ export const JoinRoomSchema = z.object({
 export const UpdateSettingsSchema = z.object({
   questionCount: z.number().int().min(5).max(50),
   timerSeconds: TimerSecondsSchema,
+});
+
+/** Avatars players can pick instead of a selfie. */
+export const AVATARS = [
+  "🦊", "🐼", "🐸", "🦁", "🐙", "🦄", "🐧", "🐯",
+  "🤖", "👽", "🦖", "🐝", "🦉", "🐨", "🐵", "🐳",
+] as const;
+
+// A selfie is resized on the phone to ~112px, a few KB; the cap leaves room to spare.
+export const SetAvatarSchema = z.object({
+  photo: z
+    .string()
+    .max(40000)
+    .regex(/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/)
+    .optional(),
+  avatar: z.enum(AVATARS).optional(),
 });
 
 export const SubmitInterestsSchema = z.object({

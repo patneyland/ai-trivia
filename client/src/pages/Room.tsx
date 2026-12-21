@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import type { Rating, Room as RoomType } from "@trivia/shared";
-import { scoreAnswer } from "@trivia/shared";
+import { AVATARS, scoreAnswer } from "@trivia/shared";
 import confetti from "canvas-confetti";
 import { QRCodeSVG } from "qrcode.react";
 import {
   AlertCircle,
+  Camera,
   Check,
   Home,
   LoaderCircle,
@@ -27,6 +28,7 @@ import {
   serverConfig,
 } from "../lib/socket";
 import { formatCode } from "../lib/room-code";
+import { photoToAvatar } from "../lib/selfie";
 import { isMuted, onMuteChange, play, setMuted } from "../lib/sfx";
 
 const TOPICS = [
@@ -76,17 +78,103 @@ function initial(name: string) {
 }
 
 function Avatar({ name, size, players }: { name: string; size?: string; players: RoomType["players"] }) {
+  const player = players.find((p) => p.name === name);
+  const sizing = size ? { width: size, height: size, fontSize: `calc(${size} / 2)` } : {};
+  if (player?.photo) {
+    return (
+      <span
+        className="av photo"
+        aria-hidden="true"
+        style={{ backgroundImage: `url(${player.photo})`, ...sizing }}
+      />
+    );
+  }
   return (
     <span
-      className="av"
+      className={`av ${player?.avatar ? "emoji" : ""}`}
       aria-hidden="true"
-      style={{
-        background: avatarColor(name, players),
-        ...(size ? { width: size, height: size, fontSize: `calc(${size} / 2)` } : {}),
-      }}
+      style={{ background: avatarColor(name, players), ...sizing }}
     >
-      {initial(name)}
+      {player?.avatar ?? initial(name)}
     </span>
+  );
+}
+
+/** Phone: take a selfie or pick an avatar; it becomes your icon on the TV. */
+function AvatarPicker({ me, players }: { me: RoomType["players"][number]; players: RoomType["players"] }) {
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  async function onPhoto(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      socket.emit("set_avatar", { photo: await photoToAvatar(file) });
+      setPicking(false);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "That photo could not be used.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="phone-panel space-y-4">
+      <div className="flex items-center gap-4">
+        <Avatar players={players} name={me.name} size="76px" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <h2 className="heavy text-xl leading-tight">Your face on the TV</h2>
+          <p className="text-sm font-bold text-gray-600">Snap a selfie or pick an avatar.</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className={`primary-action flex cursor-pointer items-center justify-center gap-2 text-sm ${busy ? "opacity-60" : ""}`}>
+          <Camera className="h-5 w-5" />
+          {busy ? "Saving..." : me.photo ? "Retake" : "Take a selfie"}
+          <input
+            type="file"
+            accept="image/*"
+            capture="user"
+            className="sr-only"
+            disabled={busy}
+            onChange={(event) => {
+              void onPhoto(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="quiet-action border-[3px] border-[color:var(--ink)] text-sm"
+          aria-expanded={picking}
+          onClick={() => setPicking(!picking)}
+        >
+          {picking ? "Done" : "Pick an avatar"}
+        </button>
+      </div>
+      {picking && (
+        <div className="grid grid-cols-8 gap-1" role="group" aria-label="Avatars">
+          {AVATARS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              aria-label={`Avatar ${emoji}`}
+              aria-pressed={me.avatar === emoji}
+              onClick={() => socket.emit("set_avatar", { avatar: emoji })}
+              className={`flex aspect-square items-center justify-center rounded-full text-2xl ${me.avatar === emoji ? "bg-[color:var(--gold)] outline outline-[3px] outline-[color:var(--ink)]" : "bg-gray-100"}`}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+      {(me.photo || me.avatar) && (
+        <button type="button" className="quiet-action text-sm" onClick={() => socket.emit("set_avatar", {})}>
+          Use my initial instead
+        </button>
+      )}
+      {problem && <p className="text-sm font-bold text-red-700">{problem}</p>}
+    </div>
   );
 }
 
@@ -889,6 +977,9 @@ export function Room() {
         </div>
         {banners}
 
+        {(room.state === "lobby" || room.state === "collecting_interests") && me && (
+          <AvatarPicker me={me} players={room.players} />
+        )}
         {(room.state === "lobby" || room.state === "collecting_interests") &&
           (!submittedInterests ? (
             <form

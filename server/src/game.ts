@@ -185,6 +185,14 @@ export function updateSettings(
   if (typeof updates.timerSeconds === "number") room.timerSeconds = updates.timerSeconds;
 }
 
+/** A selfie or a picked avatar, never both. */
+export function setPlayerAvatar(room: Room, playerId: string, choice: { photo?: string; avatar?: string }) {
+  const player = room.players.find((item) => item.id === playerId);
+  if (!player) return;
+  player.photo = choice.photo;
+  player.avatar = choice.photo ? undefined : choice.avatar;
+}
+
 export function setPlayerInterests(room: Room, playerId: string, interests: string[]) {
   const player = room.players.find((item) => item.id === playerId);
   if (!player) return;
