@@ -350,6 +350,39 @@ export type QuestionReview = {
 };
 
 // "What is the term for a crafter's stash of yarn?" -> "Stash": the answer gives itself away.
+// Filler words left out when comparing two questions' wording.
+const COMMON_WORDS = new Set(
+  "the a an of in on at to by for from with and or as is was are were be what which who whom whose when where why how does did do has have had his her its their this that these those than then into famously famous called name named".split(" ")
+);
+
+function contentWords(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/['’]s(?![\p{L}\p{N}])/gu, "")
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 2 && !COMMON_WORDS.has(w))
+  );
+}
+
+/**
+ * Would these two feel like the same question in one game? Same answer counts
+ * (two questions both answered "Dirk Nowitzki" feel like a repeat), and so does
+ * near-identical wording: most of the shorter question's words appear in the other.
+ */
+export function isRepeatQuestion(a: { text: string; answer: string }, b: { text: string; answer: string }): boolean {
+  if (normalizeOption(a.answer) === normalizeOption(b.answer)) return true;
+  const wa = contentWords(a.text);
+  const wb = contentWords(b.text);
+  const smaller = Math.min(wa.size, wb.size);
+  if (smaller < 3) return false;
+  let shared = 0;
+  wa.forEach((w) => {
+    if (wb.has(w)) shared += 1;
+  });
+  return shared / smaller >= 0.75;
+}
+
 function answerInQuestion(text: string, answer: string): boolean {
   const key = normalizeOption(answer);
   if (key.length < 4) return false;
@@ -467,12 +500,14 @@ export async function generateQuestionsWithReport(
     topics: topicsNow(),
   });
   let checked = 0;
+  const passedThisRound: { text: string; answer: string }[] = [];
 
   // Step 2: one web-searched check per question, in parallel.
   const roundReviews: QuestionReview[] = await mapLimit(written, 6, async (q) => {
     const review = await checkOne(q);
     checked += 1;
-    if (!dropReasonFor(review)) {
+    if (!dropReasonFor(review) && ![...finalizedQuestions, ...passedThisRound].some((x) => isRepeatQuestion(x, review))) {
+      passedThisRound.push(review);
       const key = matchInterest(review.interest, targetKeys);
       if (key) passedBy.set(key, (passedBy.get(key) ?? 0) + 1);
     }
@@ -532,6 +567,8 @@ export async function generateQuestionsWithReport(
   roundReviews.forEach((r) => {
     const options = buildOptions(r.answer, r.wrong);
     r.dropReason = dropReasonFor(r);
+    // Never the same question twice in one game, including against an earlier round.
+    if (!r.dropReason && finalizedQuestions.some((x) => isRepeatQuestion(x, r))) r.dropReason = "repeat of another question";
     if (r.dropReason || !options) return;
     const question: Question = {
       interest: r.interest,
