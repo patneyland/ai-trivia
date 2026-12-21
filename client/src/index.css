@@ -589,4 +589,4 @@
 .no-flexgap .tv .settings > * + * { margin-left: calc(20 * var(--u)); }
 .no-flexgap .tv .stepper > * + * { margin-left: calc(14 * var(--u)); }
 /* Lobby panels set their column gap inline (24u). */
-.no-flexgap .tv .panel.flex-col > * + * { margin-top: calc(24 * var(--u)); }
+.no-flexgap .tv .panel[class~="flex-col"] > * + * { margin-top: calc(24 * var(--u)); }
