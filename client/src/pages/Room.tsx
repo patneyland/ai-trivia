@@ -503,7 +503,7 @@ export function Room() {
       !room ||
       room.state !== "playing" ||
       answerPendingRef.current ||
-      (!retry && selectedChoice)
+      (!retry && option === selectedChoice)
     )
       return;
     if (!socket.connected) {
@@ -1213,9 +1213,9 @@ export function Room() {
                   <button
                     key={option}
                     onClick={() => sendAnswer(option)}
-                    disabled={Boolean(selectedChoice) || timeLeft <= 0 || answerStatus === "closed"}
+                    disabled={chosen || answerStatus === "pending" || timeLeft <= 0 || answerStatus === "closed"}
                     aria-pressed={chosen}
-                    className={`phone-answer k${i} ${chosen ? "outline outline-4 outline-offset-4 outline-white" : selectedChoice ? "opacity-40" : "active:translate-y-0.5"}`}
+                    className={`phone-answer k${i} ${chosen ? "outline outline-4 outline-offset-4 outline-white" : selectedChoice ? "opacity-50 active:translate-y-0.5" : "active:translate-y-0.5"}`}
                   >
                     <span className="tag-box">{String(i + 1).padStart(2, "0")}</span>
                     {option}
@@ -1226,7 +1226,7 @@ export function Room() {
             </div>
             <div className="space-y-2 text-sm font-bold" role="status">
               {answerStatus === "pending" && <p>Submitting…</p>}
-              {answerStatus === "accepted" && <p>Answer locked. Waiting for other players.</p>}
+              {answerStatus === "accepted" && <p>Answer in. Tap another to change it until everyone&apos;s in.</p>}
               {timeLeft <= 0 && answerStatus === "idle" && <p>Time is up. Waiting for the answer.</p>}
               {answerError && <p className="bg-white p-2 text-red-700">{answerError}</p>}
               {answerStatus === "uncertain" && timeLeft > 0 && (

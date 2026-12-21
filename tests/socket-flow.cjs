@@ -122,10 +122,16 @@ async function run() {
       accepted: true,
       choice: "Mars",
     });
-    assert.deepEqual(await submit(a, { ...payload, choice: "Venus" }), {
+    // Changing your mind before everyone is in: allowed, still one answer.
+    assert.deepEqual(await submit(a, { ...payload, choice: "Venus", timeMs: 150 }), {
       accepted: true,
-      choice: "Mars",
+      choice: "Venus",
     });
+    assert.equal((await store.getRoom(room.code)).answers["0"][Object.keys((await store.getRoom(room.code)).answers["0"])[0]].choice, "Venus");
+    assert.deepEqual(await submit(a, payload), { accepted: true, choice: "Mars" });
+    // Same choice again (a retry) keeps the original time.
+    assert.deepEqual(await submit(a, { ...payload, timeMs: 999 }), { accepted: true, choice: "Mars" });
+    assert.equal(Object.values((await store.getRoom(room.code)).answers["0"])[0].timeMs, 100);
     let revealed = event(
       host,
       "room_updated",
@@ -140,6 +146,8 @@ async function run() {
       accepted: true,
       choice: "Mars",
     });
+    // After the reveal answers are locked: a change is refused, the original stands.
+    assert.deepEqual(await submit(a, { ...payload, choice: "Venus" }), { accepted: true, choice: "Mars" });
     assert.equal((await store.getRoom(room.code)).players[0].score, firstScore);
     playing = event(
       host,

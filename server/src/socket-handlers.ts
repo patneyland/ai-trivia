@@ -429,9 +429,12 @@ export function registerSocketHandlers(
       if (questionIndex !== room.currentQuestion || timerStartedAt !== room.timerStartedAt) {
         return { accepted: false, message: "This question has ended.", canRetry: false };
       }
+      // Players can switch answers until everyone is in (that reveals) or time runs out.
+      // A repeat of the same choice (a retry after a blip) keeps the original time.
       const existing = room.answers[String(room.currentQuestion)]?.[playerId];
-      if (existing) return { accepted: true, choice: existing.choice };
-      if (room.state !== "playing" || now >= questionDeadline(room)) {
+      const open = room.state === "playing" && now < questionDeadline(room);
+      if (existing && (existing.choice === choice || !open)) return { accepted: true, choice: existing.choice };
+      if (!open) {
         return { accepted: false, message: "Time is up. Waiting for the answer.", canRetry: false };
       }
       if (!room.questions[room.currentQuestion]?.options.includes(choice)) {
