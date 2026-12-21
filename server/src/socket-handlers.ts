@@ -207,6 +207,9 @@ export function registerSocketHandlers(
       if (parsed.data.questionCount !== undefined) {
         updateSettings(room, { questionCount: clampQuestionCount(parsed.data.questionCount) });
       }
+      if (parsed.data.timerSeconds !== undefined) {
+        updateSettings(room, { timerSeconds: parsed.data.timerSeconds });
+      }
       const token = issueToken(room, playerId);
       if (await store.insertRoom(room)) return sendJoined(room, playerId, token);
     }

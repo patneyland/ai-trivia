@@ -460,6 +460,35 @@
     letter-spacing: calc(2 * var(--u));
     color: var(--cobalt-pale);
   }
+  .tv .settings {
+    @apply flex;
+    gap: calc(20 * var(--u));
+  }
+  .tv .stepper {
+    @apply heavy flex flex-1 items-center;
+    gap: calc(14 * var(--u));
+    padding: calc(12 * var(--u)) calc(18 * var(--u));
+    border: calc(4 * var(--u)) solid hsl(0 0% 100% / 0.35);
+  }
+  .tv .stepper .lbl {
+    @apply flex-1 uppercase;
+    font-size: calc(22 * var(--u));
+    letter-spacing: calc(2 * var(--u));
+    color: var(--cobalt-pale);
+  }
+  .tv .stepper button {
+    @apply flex items-center justify-center disabled:opacity-30;
+    width: calc(56 * var(--u));
+    height: calc(56 * var(--u));
+    font-size: calc(36 * var(--u));
+    background: #fff;
+    color: var(--ink);
+  }
+  .tv .stepper .val {
+    text-align: center;
+    min-width: calc(70 * var(--u));
+    font-size: calc(40 * var(--u));
+  }
   .tv .plist {
     @apply flex flex-col;
     gap: calc(14 * var(--u));
@@ -557,3 +586,7 @@
 .no-flexgap .tv .ticker > .right,
 .no-flexgap .tv .prow > .st,
 .no-flexgap .tv .prow > .score { margin-left: auto; }
+.no-flexgap .tv .settings > * + * { margin-left: calc(20 * var(--u)); }
+.no-flexgap .tv .stepper > * + * { margin-left: calc(14 * var(--u)); }
+/* Lobby panels set their column gap inline (24u). */
+.no-flexgap .tv .panel[class~="flex-col"] > * + * { margin-top: calc(24 * var(--u)); }

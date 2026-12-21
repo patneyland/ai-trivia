@@ -179,6 +179,8 @@ export function updateSettings(
   room: Room,
   updates: { questionCount?: number; timerSeconds?: number },
 ) {
+  // Settings are for the waiting room; a running game keeps what it started with.
+  if (room.state !== "lobby" && room.state !== "collecting_interests") return;
   if (typeof updates.questionCount === "number") room.questionCount = updates.questionCount;
   if (typeof updates.timerSeconds === "number") room.timerSeconds = updates.timerSeconds;
 }

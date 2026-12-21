@@ -8,9 +8,17 @@ import {
   socket,
 } from "../lib/socket";
 
+const TIMER_KEY = "trivia:timerSeconds";
+const TIMER_CHOICES = [20, 25, 30, 35, 40, 45, 50, 55, 60];
+function savedTimer() {
+  const n = Number(localStorage.getItem(TIMER_KEY));
+  return TIMER_CHOICES.includes(n) ? n : 20;
+}
+
 export function CreateRoom() {
   const [, navigate] = useLocation();
   const [questionCount, setQuestionCount] = useState("10");
+  const [timerSeconds, setTimerSeconds] = useState(savedTimer);
   const [changingCount, setChangingCount] = useState(false);
   const [error, setError] = useState("");
   const [config, setConfig] = useState<ServerConfig | null>(serverConfig);
@@ -73,8 +81,10 @@ export function CreateRoom() {
     pendingRef.current = true;
     setPending(true);
     pinRef.current = config?.pinRequired ? trimmedPin : "";
+    localStorage.setItem(TIMER_KEY, String(timerSeconds));
     socket.emit("create_room", {
       questionCount: count,
+      timerSeconds,
       ...(config?.pinRequired ? { pin: trimmedPin } : {}),
     });
   }
@@ -86,7 +96,9 @@ export function CreateRoom() {
         </header>
         <form onSubmit={create} noValidate className="space-y-6">
           <div className="flex items-center justify-between gap-4">
-            <p>{questionCount || "10"} questions</p>
+            <p>
+              {questionCount || "10"} questions &middot; {timerSeconds} seconds each
+            </p>
             <button
               type="button"
               disabled={pending}
@@ -121,6 +133,25 @@ export function CreateRoom() {
               <p id="count-help" className="text-sm text-gray-600">
                 Between 5 and {maxQuestions}.
               </p>
+              <label
+                htmlFor="timerSeconds"
+                className="block pt-2 text-sm font-medium"
+              >
+                Time per question
+              </label>
+              <select
+                id="timerSeconds"
+                value={timerSeconds}
+                disabled={pending}
+                onChange={(e) => setTimerSeconds(Number(e.target.value))}
+                className="field"
+              >
+                {TIMER_CHOICES.map((s) => (
+                  <option key={s} value={s}>
+                    {s} seconds
+                  </option>
+                ))}
+              </select>
             </div>
           )}
           {config?.pinRequired && (
