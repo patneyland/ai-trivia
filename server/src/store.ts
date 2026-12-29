@@ -23,6 +23,8 @@ export interface Store {
   /** Insert a new room. False if the code is taken. */
   insertRoom(room: RoomDoc): Promise<boolean>;
   getRoom(code: string): Promise<RoomDoc | null>;
+  /** Cheap check for sync: the room's rev and which socket holds this player's seat. */
+  peek(code: string, playerId: string): Promise<{ rev: number; socketId: string | null } | null>;
   /**
    * Lock the room, run fn on it, save it (or delete it if fn called remove()).
    * fn gets null when there is no such room. Rooms are locked one at a time, so two
@@ -60,6 +62,11 @@ export class MemoryStore implements Store {
   async getRoom(code: string) {
     const room = this.rooms.get(code);
     return room ? clone(room) : null;
+  }
+
+  async peek(code: string, playerId: string) {
+    const room = this.rooms.get(code);
+    return room ? { rev: room.rev ?? 0, socketId: room.sockets[playerId] ?? null } : null;
   }
 
   withRoom<T>(code: string, fn: (room: RoomDoc | null, control: RoomControl) => T) {
@@ -171,6 +178,7 @@ const EVENT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export class PgStore implements Store {
   private ready: Promise<void>;
+  private logging: Promise<void> = Promise.resolve();
 
   constructor(private pool: Pool) {
     this.ready = pool.query(SCHEMA).then(() => undefined);
@@ -196,6 +204,16 @@ export class PgStore implements Store {
   async getRoom(code: string) {
     const result = await this.query(`SELECT doc FROM trivia_rooms WHERE code = $1`, [code]);
     return (result.rows[0]?.doc as RoomDoc | undefined) ?? null;
+  }
+
+  async peek(code: string, playerId: string) {
+    const result = await this.query(
+      `SELECT coalesce((doc->>'rev')::int, 0) AS rev, doc->'sockets'->>$2 AS socket_id
+         FROM trivia_rooms WHERE code = $1`,
+      [code, playerId],
+    );
+    const row = result.rows[0];
+    return row ? { rev: row.rev as number, socketId: row.socket_id as string | null } : null;
   }
 
   async withRoom<T>(code: string, fn: (room: RoomDoc | null, control: RoomControl) => T) {
@@ -287,7 +305,14 @@ export class PgStore implements Store {
     );
   }
 
-  async logQuestion(row: QuestionLogRow) {
+  /** Written one at a time: out of order, an older row would overwrite the latest ratings. */
+  logQuestion(row: QuestionLogRow) {
+    const write = this.logging.then(() => this.writeQuestion(row));
+    this.logging = write.catch(() => undefined);
+    return write;
+  }
+
+  private async writeQuestion(row: QuestionLogRow) {
     await this.query(
       `INSERT INTO trivia_question_log
          (game_id, question_index, room_code, interest, picked_by, question, answers, ratings, players)

@@ -161,3 +161,15 @@ MIT.
 ## Author
 
 Built by Patrick Neyland, [Neyland Solutions](https://neylandsolutions.com).
+
+## Staying connected
+
+- Every room change raises `rev`. A device ignores updates older than what it shows, and
+  sends `sync` when it wakes and every 4 seconds; the server sends the room if it is behind.
+  No answer means the connection is dead, so the device reconnects and rejoins.
+- The server times answers. Countdowns use the server's clock, learned from `sync`.
+- Selfies are fetched once with `get_photos`; updates carry only a key.
+- The screen is kept on during a game (Wake Lock, or a silent video where that is refused).
+- The server logs `player_disconnected`, `player_rejoined` and `device_sync` as JSON lines.
+  `seat` is the join order (0 is the host), `clockOffMs` how far off the phone's clock is,
+  `behind` how many updates it had missed, `awake` how its screen is kept on.

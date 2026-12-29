@@ -1,4 +1,4 @@
-import type { Room } from "./schemas";
+import type { Room, SyncRequest } from "./schemas";
 
 export type GenerationStage =
   | "topic_expansion"
@@ -42,6 +42,18 @@ export const SOCKET_PATH = "/api/socket/socket.io";
 
 export type ServerConfig ={ pinRequired: boolean; maxQuestions: number };
 
+/** Reply to sync. now is the server's clock, so every countdown can agree. */
+export type SyncReply = {
+  now: number;
+  /**
+   * ok: this connection is the player's seat (room is set when the device was behind).
+   * unseated: connected but holding no seat, so rejoin. replaced: the same player is
+   * connected somewhere else (another tab).
+   */
+  status: "ok" | "unseated" | "replaced";
+  room?: Room;
+};
+
 export type AnswerAcknowledgment =
   | { accepted: true; choice: string }
   | { accepted: false; message: string; canRetry: boolean };
@@ -56,6 +68,10 @@ export type ClientToServerEvents = {
   join_room: (payload: { code: string; playerName: string }) => void;
   rejoin_room: (payload: { sessionToken: string }) => void;
   leave_room: () => void;
+  /** "Am I up to date?" Sent on joining, on waking up and every few seconds. */
+  sync: (payload: SyncRequest, acknowledge: (reply: SyncReply) => void) => void;
+  /** Selfies by photoKey. */
+  get_photos: (payload: { keys: string[] }, acknowledge: (photos: Record<string, string>) => void) => void;
   update_settings: (payload: {
     questionCount: number;
     timerSeconds: number;
@@ -68,7 +84,7 @@ export type ClientToServerEvents = {
   submit_answer: (
     payload: {
       choice: string;
-      timeMs: number;
+      waitedMs?: number;
       questionIndex: number;
       timerStartedAt: number;
     },

@@ -58,6 +58,7 @@ export function newPlayerId(): string {
 export function newRoomDoc(code: string, hostId: string, socketId: string): RoomDoc {
   return {
     code,
+    rev: 1,
     hostId,
     hostConnected: true,
     state: "lobby",
@@ -149,6 +150,15 @@ export function removePlayer(room: RoomDoc, playerId: string): "closed" | "remov
   return "removed";
 }
 
+/** How long a player has been away, or null if their drop was never noticed. */
+export function awayFor(room: RoomDoc, playerId: string, now: number): number | null {
+  const until = room.awayUntil[playerId];
+  return until === undefined ? null : now - (until - graceFor(room, playerId));
+}
+
+const graceFor = (room: RoomDoc, playerId: string) =>
+  room.hostId === playerId ? HOST_GRACE_MS : PLAYER_GRACE_MS;
+
 /** A player's connection came back. */
 export function markConnected(room: RoomDoc, playerId: string) {
   delete room.awayUntil[playerId];
@@ -162,8 +172,7 @@ export function markConnected(room: RoomDoc, playerId: string) {
  */
 export function markDisconnected(room: RoomDoc, playerId: string, now: number) {
   room.blipUntil[playerId] = now + BLIP_MS;
-  room.awayUntil[playerId] =
-    now + (room.hostId === playerId ? HOST_GRACE_MS : PLAYER_GRACE_MS);
+  room.awayUntil[playerId] = now + graceFor(room, playerId);
 }
 
 function setConnectedFlag(room: RoomDoc, playerId: string, connected: boolean) {
@@ -187,11 +196,21 @@ export function updateSettings(
   if (typeof updates.timerSeconds === "number") room.timerSeconds = updates.timerSeconds;
 }
 
+/** The selfies with these keys. */
+export function photosByKey(room: Room, keys: string[]): Record<string, string> {
+  const photos: Record<string, string> = {};
+  for (const { photo, photoKey } of room.players) {
+    if (photo && photoKey && keys.includes(photoKey)) photos[photoKey] = photo;
+  }
+  return photos;
+}
+
 /** A selfie or a picked avatar, never both. */
 export function setPlayerAvatar(room: Room, playerId: string, choice: { photo?: string; avatar?: string }) {
   const player = room.players.find((item) => item.id === playerId);
   if (!player) return;
   player.photo = choice.photo;
+  player.photoKey = choice.photo ? hashSecret(choice.photo).slice(0, 16) : undefined;
   player.avatar = choice.photo ? undefined : choice.avatar;
 }
 
@@ -436,6 +455,19 @@ export function nextDue(room: RoomDoc): number | null {
 
 // ---- What phones see ----
 
+const NOT_SENT: Question = { interest: "", subInterest: "", text: "", options: [], answer: "" };
+
+/** Just the current question's entry of a per-question record. */
+function onlyCurrent<T>(room: Room, record: Record<string, T>): Record<string, T> {
+  const key = String(room.currentQuestion);
+  return key in record ? { [key]: record[key] } : {};
+}
+
+/**
+ * The room as phones and the TV get it. Sent on every change, so it stays small: selfies
+ * go separately (get_photos), and only the question on screen is filled in. The rest
+ * are blanks, which keeps the count right and upcoming questions secret.
+ */
 export function publicRoom(room: RoomDoc): Room {
   const {
     sockets: _sockets,
@@ -447,19 +479,21 @@ export function publicRoom(room: RoomDoc): Room {
     gameId: _gameId,
     ...rest
   } = room;
-  const answeredCount = getAnsweredCount(room);
-  // Rooms saved before ratings existed have none.
-  const ratings = room.ratings ?? {};
-  if (room.state !== "playing") return { ...rest, answeredCount, ratings };
+  const playing = room.state === "playing";
   return {
     ...rest,
-    answeredCount,
-    ratings,
-    // The story and source can give the answer away, so they wait for the reveal too.
-    questions: room.questions.map(({ story: _story, source: _source, sourceUrl: _url, ...question }) => ({
-      ...question,
-      answer: "",
-    })),
-    answers: {},
+    rev: room.rev ?? 0,
+    answeredCount: getAnsweredCount(room),
+    players: room.players.map(({ photo: _photo, ...player }) => player),
+    questions: room.questions.map((question, index) => {
+      if (index !== room.currentQuestion) return NOT_SENT;
+      if (!playing) return question;
+      // The story and source can give the answer away, so they wait for the reveal too.
+      const { story: _story, source: _source, sourceUrl: _url, ...asked } = question;
+      return { ...asked, answer: "" };
+    }),
+    answers: playing ? {} : onlyCurrent(room, room.answers),
+    // Rooms saved before ratings existed have none.
+    ratings: onlyCurrent(room, room.ratings ?? {}),
   };
 }

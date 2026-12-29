@@ -98,9 +98,10 @@ async function run() {
       { name: "Ada", interests: ["Space"] },
       { name: "Ben", interests: ["Cats"] },
     ]);
-    assert.equal(store.generationLog.length, 1);
-    assert.equal(store.generationLog[0].reviews.length, 1);
-    assert.equal(store.generationLog[0].costUsd, 0.01);
+    const generations = await generationLog(store, room.code);
+    assert.equal(generations.length, 1);
+    assert.equal(generations[0].reviews.length, 1);
+    assert.equal(generations[0].costUsd, 0.01);
 
     // No rating while the question is still open.
     const closed = event(ada, "error");
@@ -114,10 +115,11 @@ async function run() {
       new Promise((resolve) =>
         socket.emit(
           "submit_answer",
-          { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice, timeMs: 2000 },
+          { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice },
           resolve,
         ),
       );
+    await new Promise((resolve) => setTimeout(resolve, 200));
     await submit(ada, "Mars");
     const revealed = event(host, "room_updated", ({ room: r }) => r.state === "revealing");
     await submit(ben, "Venus");
@@ -133,14 +135,16 @@ async function run() {
     await update;
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    const gameId = store.generationLog[0].gameId;
-    const row = store.questionLog.get(`${gameId}:0`);
+    const { gameId } = generations[0];
+    const row = await loggedQuestion(store, gameId, 0);
     assert.ok(row, "question 0 logged");
     assert.equal(row.pickedBy, "Ada");
     assert.deepEqual(row.ratings, { Ada: "okay", Ben: "bad" });
     assert.equal(row.answers.Ada.correct, true);
-    assert.equal(row.answers.Ada.points, scoreFor(2000, room.timerSeconds));
-    assert.deepEqual(row.answers.Ben, { choice: "Venus", timeMs: 2000, correct: false, points: 0 });
+    const { timeMs } = row.answers.Ada;
+    assert.ok(timeMs >= 190 && timeMs < 2000, `server-measured time: ${timeMs}`);
+    assert.equal(row.answers.Ada.points, scoreFor(timeMs, room.timerSeconds));
+    assert.deepEqual(row.answers.Ben, { choice: "Venus", timeMs: row.answers.Ben.timeMs, correct: false, points: 0 });
     assert.equal(row.question.answer, "Mars");
 
     // Once the next question starts, the last one can't be rated.
@@ -158,6 +162,26 @@ async function run() {
     for (const socket of clients) socket.disconnect();
     await app.stop();
   }
+}
+
+// The logs, from memory or from Postgres, whichever this run uses.
+async function generationLog(store, code) {
+  if (store.generationLog) return store.generationLog;
+  const { rows } = await store.query(
+    `SELECT game_id AS "gameId", reviews, cost_usd::float AS "costUsd" FROM trivia_generations WHERE room_code = $1`,
+    [code],
+  );
+  return rows;
+}
+
+async function loggedQuestion(store, gameId, index) {
+  if (store.questionLog) return store.questionLog.get(`${gameId}:${index}`);
+  const { rows } = await store.query(
+    `SELECT picked_by AS "pickedBy", ratings, answers, question FROM trivia_question_log
+      WHERE game_id = $1 AND question_index = $2`,
+    [gameId, index],
+  );
+  return rows[0];
 }
 
 function scoreFor(timeMs, timerSeconds) {

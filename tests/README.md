@@ -7,7 +7,7 @@ npm run build
 npm test
 ```
 
-`npm test` runs both checks below.
+`npm test` runs every check in this folder.
 
 The check uses the built socket handlers, three independent Socket.IO clients,
 and in-process fixed questions. It makes no AI requests and requires no secrets.
@@ -35,6 +35,13 @@ join a game at the Vite URL using separate tabs. The fixture supplies the chosen
 number of simple questions; the interest `Generation failure` simulates a failed
 generation. Stop the fixture server after testing. Production code has no fixture
 mode or test endpoint.
+
+## Game-night test
+
+`tests/game-night.cjs` plays with ten phones (all with selfies) while things go wrong:
+missed updates, dead connections, a second tab, wrong phone clocks and a player who
+drops for good. It checks that every phone ends up on the right question, that answers
+are timed by the server, that updates stay small, and that the connection log has no names.
 
 ## Limits test
 

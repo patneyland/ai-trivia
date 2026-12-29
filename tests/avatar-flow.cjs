@@ -39,15 +39,19 @@ async function run() {
     await joined;
     const adaOn = (pred) => event(host, "room_updated", ({ room }) => pred(room.players.find((p) => p.name === "Ada")));
 
-    let seen = adaOn((p) => p?.photo === PHOTO);
+    // Updates carry only a key; the selfie itself is fetched once.
+    let seen = adaOn((p) => p?.photoKey);
     ada.emit("set_avatar", { photo: PHOTO });
-    assert.equal((await seen).room.players.find((p) => p.name === "Ada").avatar, undefined);
+    const { avatar, photo, photoKey } = (await seen).room.players.find((p) => p.name === "Ada");
+    assert.equal(avatar, undefined);
+    assert.equal(photo, undefined, "no picture data in room updates");
+    assert.deepEqual(await host.emitWithAck("get_photos", { keys: [photoKey, "unknown"] }), { [photoKey]: PHOTO });
 
     seen = adaOn((p) => p?.avatar === "🦊");
     ada.emit("set_avatar", { avatar: "🦊" });
-    assert.equal((await seen).room.players.find((p) => p.name === "Ada").photo, undefined, "avatar replaces selfie");
+    assert.equal((await seen).room.players.find((p) => p.name === "Ada").photoKey, undefined, "avatar replaces selfie");
 
-    seen = adaOn((p) => p && !p.avatar && !p.photo);
+    seen = adaOn((p) => p && !p.avatar && !p.photoKey);
     ada.emit("set_avatar", {});
     await seen;
 

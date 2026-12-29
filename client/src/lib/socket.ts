@@ -16,6 +16,9 @@ export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(url
   path: SOCKET_PATH,
   // Vercel only supports WebSocket; Socket.IO would otherwise start with long-polling.
   transports: ["websocket"],
+  // A game is running: come back fast instead of backing off.
+  reconnectionDelay: 300,
+  reconnectionDelayMax: 2000,
 });
 
 /** Latest server_config, so the host screen knows whether to ask for a PIN. */
@@ -106,7 +109,17 @@ export function clearSavedSession() {
   }
 }
 
+/**
+ * True once another tab took over this player. This tab then stops rejoining by itself,
+ * or the two would keep stealing the seat from each other.
+ */
+let playingElsewhere = false;
+export function setPlayingElsewhere() {
+  playingElsewhere = true;
+}
+
 export function rejoin(session: SavedSession) {
+  playingElsewhere = false;
   sessionExpired = false;
   socket.emit("rejoin_room", { sessionToken: session.sessionToken });
 }
@@ -137,5 +150,5 @@ socket.on("session_expired", () => {
 // Every (re)connect gets a new socket on the server; claim our seat back.
 socket.on("connect", () => {
   const session = getTabSession();
-  if (session && onRoomPage(session.code)) rejoin(session);
+  if (session && !playingElsewhere && onRoomPage(session.code)) rejoin(session);
 });

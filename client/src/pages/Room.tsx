@@ -44,6 +44,10 @@ import {
   setMuted,
   setTrack,
 } from "../lib/sfx";
+import { keepAwake } from "../lib/awake";
+import { useFitToScreen } from "../lib/fit";
+import { fetchPhotos, usePhoto } from "../lib/photos";
+import { reconnect, serverNow, startSync } from "../lib/sync";
 
 const TOPICS = [
   "History",
@@ -93,13 +97,14 @@ function initial(name: string) {
 
 function Avatar({ name, size, players }: { name: string; size?: string; players: RoomType["players"] }) {
   const player = players.find((p) => p.name === name);
+  const photo = usePhoto(player?.photoKey);
   const sizing = size ? { width: size, height: size, fontSize: `calc(${size} / 2)` } : {};
-  if (player?.photo) {
+  if (photo) {
     return (
       <span
         className="av photo"
         aria-hidden="true"
-        style={{ backgroundImage: `url(${player.photo})`, ...sizing }}
+        style={{ backgroundImage: `url(${photo})`, ...sizing }}
       />
     );
   }
@@ -195,7 +200,7 @@ function AvatarPicker({ me, players }: { me: RoomType["players"][number]; player
       <div className="grid grid-cols-2 gap-2">
         <label className={`primary-action flex cursor-pointer items-center justify-center gap-2 text-sm ${busy ? "opacity-60" : ""}`}>
           <Camera className="h-5 w-5" />
-          {busy ? "Saving..." : me.photo ? "Retake" : "Take a selfie"}
+          {busy ? "Saving..." : me.photoKey ? "Retake" : "Take a selfie"}
           <input
             type="file"
             accept="image/*"
@@ -233,7 +238,7 @@ function AvatarPicker({ me, players }: { me: RoomType["players"][number]; player
           ))}
         </div>
       )}
-      {(me.photo || me.avatar) && (
+      {(me.photoKey || me.avatar) && (
         <button type="button" className="quiet-action text-sm" onClick={() => socket.emit("set_avatar", {})}>
           Use my initial instead
         </button>
@@ -328,11 +333,34 @@ function lengthClass(text: string, long: number, xlong: number) {
   return text.length > xlong ? "xlong" : text.length > long ? "long" : "";
 }
 
+/**
+ * Row height for a TV list, in canvas pixels, so every player fits. Everything in a row
+ * is sized from it (--r in index.css).
+ */
+function rowHeight(space: number, rows: number, tallest: number) {
+  const r = Math.min(tallest, space / Math.max(1, rows));
+  return { "--r": `calc(${r.toFixed(2)} * var(--u))` } as React.CSSProperties;
+}
+
+/** The faces of everyone who picked an answer, all of them, smaller when there are many. */
+function Faces({ pickers, players, win }: { pickers: RoomType["players"]; players: RoomType["players"]; win: boolean }) {
+  const many = pickers.length > (win ? 8 : 5);
+  const size = win ? (many ? 48 : 56) : many ? 34 : 44;
+  return (
+    <span className="faces">
+      {pickers.map((player) => (
+        <Avatar players={players} key={player.id} name={player.name} size={`calc(${size} * var(--u))`} />
+      ))}
+    </span>
+  );
+}
+
 export function Room() {
   const [, params] = useRoute("/room/:code");
   const [, navigate] = useLocation();
   const [room, setRoom] = useState<RoomType | null>(null);
   const [playerId, setPlayerId] = useState("");
+  const [elsewhere, setElsewhere] = useState(false);
   const [expired, setExpired] = useState(sessionExpired);
   const [online, setOnline] = useState(socket.connected);
   // Connections get recycled now and then (Vercel closes long-lived ones); the phone
@@ -361,19 +389,50 @@ export function Room() {
   const interestPendingRef = useRef(false);
   const submissionRef = useRef<{
     choice: string;
-    timeMs: number;
     questionIndex: number;
     timerStartedAt: number;
+    /** performance.now() at the tap */
+    tappedAt: number;
   } | null>(null);
   const questionKeyRef = useRef("");
   questionKeyRef.current = room
     ? `${room.currentQuestion}:${room.timerStartedAt}`
     : "";
   const autoStartedReadyKeyRef = useRef("");
+  const roomRef = useRef(room);
+  roomRef.current = room;
+  const deliverAnswerRef = useRef(deliverAnswer);
+  deliverAnswerRef.current = deliverAnswer;
+
+  /** Show this version of the room, unless a newer one is already on screen. */
+  function showRoom(next: RoomType) {
+    setRoom((now) => (now && now.code === next.code && now.rev > next.rev ? now : next));
+    void fetchPhotos(next.players);
+  }
+
+  const fitRef = useFitToScreen<HTMLDivElement>(
+    room?.state === "playing" && room.hostId !== playerId && !elsewhere,
+    `${questionKeyRef.current}:${answerError}:${answerStatus}:${showOffline}:${room?.hostConnected}`,
+  );
+
+  const inRoom = room !== null;
+  useEffect(() => {
+    if (!inRoom || elsewhere) return;
+    const stopSync = startSync({
+      rev: () => roomRef.current?.rev ?? 0,
+      onRoom: showRoom,
+      onReplaced: () => setElsewhere(true),
+    });
+    const letSleep = keepAwake();
+    return () => {
+      stopSync();
+      letSleep();
+    };
+  }, [inRoom, elsewhere]);
 
   useEffect(() => {
     if (pendingJoin) {
-      setRoom(pendingJoin.room);
+      showRoom(pendingJoin.room);
       setPlayerId(pendingJoin.playerId);
       clearPendingJoin();
     } else if (socket.connected) {
@@ -383,13 +442,16 @@ export function Room() {
     }
 
     const onJoined = (payload: { room: RoomType; playerId: string }) => {
-      setRoom(payload.room);
+      showRoom(payload.room);
       setPlayerId(payload.playerId);
       setExpired(false);
+      setElsewhere(false);
       clearPendingJoin();
+      // Back after a drop: send the answer that was on its way.
+      deliverAnswerRef.current();
     };
 
-    const onUpdated = (payload: { room: RoomType }) => setRoom(payload.room);
+    const onUpdated = (payload: { room: RoomType }) => showRoom(payload.room);
     const onProgress = (payload: GenerationProgress) => setProgress(payload);
     const onError = (payload: { message: string }) => {
       setError(payload.message);
@@ -441,8 +503,8 @@ export function Room() {
     if (!room || room.state !== "playing" || !room.timerStartedAt) return;
 
     const tick = () => {
-      const elapsed = (Date.now() - room.timerStartedAt) / 1000;
-      setTimeLeft(Math.max(0, room.timerSeconds - elapsed));
+      const elapsed = (serverNow() - room.timerStartedAt) / 1000;
+      setTimeLeft(Math.min(room.timerSeconds, Math.max(0, room.timerSeconds - elapsed)));
     };
     tick();
     const interval = window.setInterval(tick, 100);
@@ -602,48 +664,52 @@ export function Room() {
     else if (room?.state !== "ready") setProgress({ stage: "topic_expansion", message: "", percent: 0 });
   }, [room?.state]);
 
-  function sendAnswer(option: string, retry = false) {
-    if (
-      !room ||
-      room.state !== "playing" ||
-      answerPendingRef.current ||
-      (!retry && option === selectedChoice)
-    )
-      return;
+  function sendAnswer(option: string) {
+    if (!room || room.state !== "playing" || answerPendingRef.current || option === selectedChoice) return;
+    submissionRef.current = {
+      choice: option,
+      questionIndex: room.currentQuestion,
+      timerStartedAt: room.timerStartedAt,
+      tappedAt: performance.now(),
+    };
+    play("tap");
+    setSelectedChoice(option);
+    deliverAnswer();
+  }
+
+  /**
+   * Send the chosen answer until the server confirms it. If the connection is down it
+   * goes out as soon as this phone is back in the game (see onJoined). Sending the same
+   * choice twice is safe: the server keeps the first one's time.
+   */
+  function deliverAnswer() {
+    const submission = submissionRef.current;
+    if (!submission || answerPendingRef.current) return;
+    const key = `${submission.questionIndex}:${submission.timerStartedAt}`;
+    if (questionKeyRef.current !== key) return;
+    setAnswerError("");
+    setAnswerStatus("pending");
     if (!socket.connected) {
-      setAnswerError("Connection lost. Try again when connected.");
+      setAnswerStatus("uncertain");
       return;
     }
-    const submission = retry
-      ? submissionRef.current
-      : {
-          choice: option,
-          timeMs: Math.max(0, Date.now() - room.timerStartedAt),
-          questionIndex: room.currentQuestion,
-          timerStartedAt: room.timerStartedAt,
-        };
-    if (!submission) return;
-    const key = `${submission.questionIndex}:${submission.timerStartedAt}`;
-    submissionRef.current = submission;
     answerPendingRef.current = true;
-    if (!retry) play("tap");
-    setSelectedChoice(submission.choice);
-    setAnswerStatus("pending");
-    setAnswerError("");
-    socket.timeout(5000).emit("submit_answer", submission, (err, result) => {
+    const { tappedAt, ...answer } = submission;
+    const waitedMs = Math.round(performance.now() - tappedAt);
+    socket.timeout(2500).emit("submit_answer", { ...answer, waitedMs }, (err, result) => {
       if (questionKeyRef.current !== key) return;
       answerPendingRef.current = false;
       if (err) {
         setAnswerStatus("uncertain");
-        setAnswerError(
-          "We couldn't confirm your answer. Check again to confirm the same choice.",
-        );
+        reconnect();
       } else if (result.accepted) {
         setSelectedChoice(result.choice);
         setAnswerStatus("accepted");
+        submissionRef.current = null;
         setAnswerError("");
       } else {
         setAnswerError(result.message);
+        submissionRef.current = null;
         setAnswerStatus(result.canRetry ? "idle" : "closed");
         if (result.canRetry) setSelectedChoice("");
       }
@@ -657,6 +723,26 @@ export function Room() {
     autoStartedReadyKeyRef.current = key;
     socket.emit("start_question");
   }, [room, isHost]);
+
+  if (elsewhere) {
+    return (
+      <main className="setup-page">
+        <div className="setup-content space-y-3 text-center">
+          <h2 className="text-2xl font-bold">Playing in another tab</h2>
+          <p className="text-sm text-gray-600">This game is open somewhere else on this device.</p>
+          <button
+            onClick={() => {
+              const saved = getTabSession();
+              if (saved) rejoin(saved);
+            }}
+            className="primary-action mt-2 w-full"
+          >
+            Play here instead
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   if (!room) {
     const code = params?.code?.toUpperCase() ?? "";
@@ -804,7 +890,10 @@ export function Room() {
                 {readyPlayers}/{herePlayers.length} ready
               </div>
             </div>
-            <div className="plist min-h-0 flex-1 overflow-hidden">
+            <div
+              className={`plist min-h-0 flex-1 overflow-hidden ${room.players.length > 5 ? "two" : ""}`}
+              style={rowHeight(570, room.players.length > 5 ? Math.ceil(room.players.length / 2) : room.players.length, 114)}
+            >
               {room.players.map((player) => (
                 <div
                   key={player.id}
@@ -1029,9 +1118,7 @@ export function Room() {
                   <span className="tag-box">{String(i + 1).padStart(2, "0")}</span>
                   <div className="c" aria-label={`${pickers.length} players chose this answer`}>
                     {win && <span className="stamp">CORRECT</span>}
-                    {pickers.slice(0, win ? 6 : 2).map((player) => (
-                      <Avatar players={room.players} key={player.id} name={player.name} />
-                    ))}
+                    <Faces pickers={pickers} players={room.players} win={win} />
                     <span>{pickers.length}</span>
                   </div>
                   {option}
@@ -1041,8 +1128,13 @@ export function Room() {
           </div>
           <div className="side">
             <div className="scores">
-              <div className="kicker">THIS ROUND</div>
-              <div className={`rows ${rows.length > 6 ? "tight" : ""}`}>
+              <div className="head">
+                <div className="kicker">THIS ROUND</div>
+                <div className="rated">
+                  {Object.keys(room.ratings?.[String(room.currentQuestion)] ?? {}).length}/{herePlayers.length} rated
+                </div>
+              </div>
+              <div className="rows" style={rowHeight(moment ? 500 : 680, rows.length, 86)}>
                 {rows.map(({ player, a, earned }) => (
                   <div key={player.id} className={`row ${(player.streak ?? 0) >= 3 ? "hot" : ""}`}>
                     <span className="av-wrap">
@@ -1059,10 +1151,6 @@ export function Room() {
                     <span className="tot">{player.score}</span>
                   </div>
                 ))}
-              </div>
-              <div className="rated">
-                {Object.keys(room.ratings?.[String(room.currentQuestion)] ?? {}).length} of{" "}
-                {herePlayers.length} rated the question
               </div>
             </div>
             {moment && (
@@ -1093,13 +1181,13 @@ export function Room() {
             className="panel flex flex-col"
             style={{ left: "calc(48 * var(--u))", width: "calc(1100 * var(--u))", gap: "calc(16 * var(--u))" }}
           >
-            <div className="plist">
+            <div className="plist" style={rowHeight(922, sortedPlayers.length, 114)}>
               {sortedPlayers.map((player, index) => (
                 <div
                   key={player.id}
                   className={`prow ${["first", "second", "third"][index] ?? ""}`}
                 >
-                  <span style={{ width: "calc(60 * var(--u))" }}>{index + 1}</span>
+                  <span className="place">{index + 1}</span>
                   <Avatar players={room.players} name={player.name} />
                   <span className="truncate">{player.name}</span>
                   <span className="score">{player.score}</span>
@@ -1201,18 +1289,21 @@ export function Room() {
 
   // ---------------- phone (player) ----------------
   const myAnswer = answers[playerId];
+  const answering = room.state === "playing" && !!question;
   return (
     <div className="stage">
       <div className="stage-glow" />
       <div className="stage-rays" />
-      <div className="phone-shell">
-        <div className="phone-ticker">
-          <span>ROOM {formatCode(room.code)}</span>
-          <span className="flex min-w-0 items-center gap-2">
-            <Avatar players={room.players} name={me?.name ?? "?"} size="28px" />
-            <span className="truncate">{me?.name ?? "Guest"}</span>
-          </span>
-        </div>
+      <div ref={fitRef} className={`phone-shell ${answering ? "answering" : ""}`}>
+        {!answering && (
+          <div className="phone-ticker">
+            <span>ROOM {formatCode(room.code)}</span>
+            <span className="flex min-w-0 items-center gap-2">
+              <Avatar players={room.players} name={me?.name ?? "?"} size="28px" />
+              <span className="truncate">{me?.name ?? "Guest"}</span>
+            </span>
+          </div>
+        )}
         {banners}
 
         {(room.state === "lobby" || room.state === "collecting_interests") && me && (
@@ -1378,25 +1469,20 @@ export function Room() {
           </div>
         )}
 
-        {room.state === "playing" && question && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <span className="heavy text-2xl text-[color:var(--gold)]">
+        {answering && (
+          <>
+            <div className="ask-top">
+              <span className="heavy">
                 Q{qNumber}
-                <span className="text-base text-[color:var(--cobalt-pale)]"> / {total}</span>
+                <small> / {total}</small>
               </span>
-              <span
-                className="heavy min-w-[64px] bg-[color:var(--pink)] px-3 py-1 text-center text-2xl text-[color:var(--ink)]"
-                role="timer"
-              >
+              <span className="pick">{owner ? `${owner.name}'s pick` : topicLabel}</span>
+              <span className="heavy time" role="timer">
                 {Math.ceil(timeLeft)}
               </span>
             </div>
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[color:var(--cobalt-pale)]">
-              {owner ? `${owner.name}'s pick` : topicLabel}
-            </div>
-            <h3 className="heavy text-2xl leading-tight">{question.text}</h3>
-            <div className="grid grid-cols-1 gap-3">
+            <h3 className="heavy ask">{question.text}</h3>
+            <div className="phone-answers">
               {question.options.map((option, i) => {
                 const chosen = selectedChoice === option;
                 return (
@@ -1405,27 +1491,28 @@ export function Room() {
                     onClick={() => sendAnswer(option)}
                     disabled={chosen || answerStatus === "pending" || timeLeft <= 0 || answerStatus === "closed"}
                     aria-pressed={chosen}
-                    className={`phone-answer k${i} ${chosen ? "outline outline-4 outline-offset-4 outline-white" : selectedChoice ? "opacity-50 active:translate-y-0.5" : "active:translate-y-0.5"}`}
+                    className={`phone-answer k${i} ${chosen ? "chosen" : selectedChoice ? "opacity-50" : ""}`}
                   >
-                    <span className="tag-box">{String(i + 1).padStart(2, "0")}</span>
-                    {option}
-                    {chosen && <Check className="absolute right-4 top-3 h-6 w-6" />}
+                    <span className="tag-box">{i + 1}</span>
+                    <span className="min-w-0 flex-1">{option}</span>
+                    {chosen && <Check className="shrink-0" />}
                   </button>
                 );
               })}
             </div>
-            <div className="space-y-2 text-sm font-bold" role="status">
-              {answerStatus === "pending" && <p>Submitting…</p>}
-              {answerStatus === "accepted" && <p>Answer in. Tap another to change it until everyone&apos;s in.</p>}
-              {timeLeft <= 0 && answerStatus === "idle" && <p>Time is up. Waiting for the answer.</p>}
-              {answerError && <p className="bg-white p-2 text-red-700">{answerError}</p>}
-              {answerStatus === "uncertain" && timeLeft > 0 && (
-                <button className="quiet-action" onClick={() => sendAnswer(selectedChoice, true)}>
-                  Check answer
-                </button>
-              )}
-            </div>
-          </div>
+            <p className={`answer-status ${answerError ? "problem" : ""}`} role="status">
+              {answerError ||
+                (answerStatus === "accepted"
+                  ? "Answer in. You can still change it."
+                  : answerStatus === "uncertain"
+                    ? "Weak signal. Still sending your answer..."
+                    : answerStatus === "pending"
+                      ? "Sending..."
+                      : timeLeft <= 0
+                        ? "Time is up. Waiting for the answer."
+                        : "Tap your answer")}
+            </p>
+          </>
         )}
 
         {room.state === "revealing" && question && (

@@ -112,7 +112,6 @@ async function run() {
       questionIndex: 0,
       timerStartedAt: room.timerStartedAt,
       choice: "Mars",
-      timeMs: 100,
     };
     assert.equal(
       (await submit(a, { ...payload, choice: "Not an option" })).canRetry,
@@ -123,15 +122,20 @@ async function run() {
       choice: "Mars",
     });
     // Changing your mind before everyone is in: allowed, still one answer.
-    assert.deepEqual(await submit(a, { ...payload, choice: "Venus", timeMs: 150 }), {
+    assert.deepEqual(await submit(a, { ...payload, choice: "Venus" }), {
       accepted: true,
       choice: "Venus",
     });
     assert.equal((await store.getRoom(room.code)).answers["0"][Object.keys((await store.getRoom(room.code)).answers["0"])[0]].choice, "Venus");
     assert.deepEqual(await submit(a, payload), { accepted: true, choice: "Mars" });
-    // Same choice again (a retry) keeps the original time.
-    assert.deepEqual(await submit(a, { ...payload, timeMs: 999 }), { accepted: true, choice: "Mars" });
-    assert.equal(Object.values((await store.getRoom(room.code)).answers["0"])[0].timeMs, 100);
+    // Same choice again (a retry) keeps the original time. The server measures it; a
+    // time sent by the phone is ignored.
+    const savedTime = async () => Object.values((await store.getRoom(room.code)).answers["0"])[0].timeMs;
+    const firstTime = await savedTime();
+    assert.ok(firstTime >= 0 && firstTime < 2000, `measured by the server: ${firstTime}`);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(await submit(a, { ...payload, timeMs: 9999 }), { accepted: true, choice: "Mars" });
+    assert.equal(await savedTime(), firstTime);
     let revealed = event(
       host,
       "room_updated",

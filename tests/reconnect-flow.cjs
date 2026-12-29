@@ -80,7 +80,7 @@ async function run() {
     room = await playing;
 
     // Ada answers question 1 correctly, scoring points.
-    const q1 = { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice: "Mars", timeMs: 500 };
+    const q1 = { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice: "Mars" };
     assert.equal((await submit(ada, q1)).accepted, true);
 
     // --- 1. Ada's phone sleeps mid-question: she stays, marked offline ---
@@ -112,7 +112,7 @@ async function run() {
     playing = roomUpdate(ada, (r) => r.state === "playing" && r.currentQuestion === 1);
     host.emit("next_question");
     room = await playing;
-    const q2 = { questionIndex: 1, timerStartedAt: room.timerStartedAt, choice: "Mars", timeMs: 500 };
+    const q2 = { questionIndex: 1, timerStartedAt: room.timerStartedAt, choice: "Mars" };
     assert.equal((await submit(ada, q2)).accepted, true);
 
     // --- 3. Bad or stale token is refused ---

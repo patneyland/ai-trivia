@@ -91,7 +91,7 @@ async function run() {
 
     // Ada answers on B: everyone has answered, so it reveals on both.
     const hostRevealed = roomUpdate(host, (r) => r.state === "revealing");
-    const q1 = { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice: "Mars", timeMs: 500 };
+    const q1 = { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice: "Mars" };
     assert.equal((await submit(ada, q1)).accepted, true);
     room = await hostRevealed;
     const score = room.players[0].score;

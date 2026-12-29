@@ -12,8 +12,10 @@ export const PlayerSchema = z.object({
   hasSubmittedInterests: z.boolean(),
   // false while the player's phone is away (sleep, refresh, network drop)
   connected: z.boolean(),
-  // Their icon: a selfie (small JPEG data URL) or a picked avatar. Neither: their initial.
+  // Their icon: a selfie or a picked avatar. Neither: their initial. Updates carry only
+  // photoKey; a device fetches each selfie (photo, a small JPEG data URL) once with get_photos.
   photo: z.string().optional(),
+  photoKey: z.string().optional(),
   avatar: z.string().optional(),
 });
 
@@ -44,6 +46,8 @@ export const RoomStateSchema = z.enum([
 
 export const RoomSchema = z.object({
   code: z.string(),
+  // Goes up with every change. Updates can arrive out of order; the highest rev wins.
+  rev: z.number().default(0),
   hostId: z.string(),
   hostConnected: z.boolean(),
   state: RoomStateSchema,
@@ -116,11 +120,26 @@ export const RateQuestionSchema = z.object({
   rating: RatingSchema,
 });
 
+// The server times answers, because phone clocks can be seconds off.
 export const SubmitAnswerSchema = z.object({
   questionIndex: z.number().int().nonnegative(),
   timerStartedAt: z.number().positive(),
   choice: z.string(),
-  timeMs: z.number().nonnegative(),
+  // How long ago the player tapped, when a bad connection held the answer up.
+  waitedMs: z.number().nonnegative().optional(),
+});
+
+/** How a device is keeping its screen on, for the connection log. */
+export const AwakeSchema = z.enum(["lock", "video", "off"]);
+
+export const SyncSchema = z.object({
+  /** the rev this device is showing */
+  rev: z.number().int().nonnegative(),
+  /** the device's own clock, to log how far off it is */
+  clock: z.number(),
+  /** wake: the screen just came back; poll: the regular check */
+  reason: z.enum(["join", "wake", "poll"]),
+  awake: AwakeSchema,
 });
 
 export type Player = z.infer<typeof PlayerSchema>;
@@ -128,3 +147,5 @@ export type Question = z.infer<typeof QuestionSchema>;
 export type RoomState = z.infer<typeof RoomStateSchema>;
 export type Room = z.infer<typeof RoomSchema>;
 export type Rating = z.infer<typeof RatingSchema>;
+export type Awake = z.infer<typeof AwakeSchema>;
+export type SyncRequest = z.infer<typeof SyncSchema>;

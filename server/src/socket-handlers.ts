@@ -7,17 +7,21 @@ import {
   SubmitAnswerSchema,
   SubmitInterestsSchema,
   SetAvatarSchema,
+  SyncSchema,
   UpdateSettingsSchema,
 } from "@trivia/shared";
 import type {
   AnswerAcknowledgment,
+  Awake,
   ClientToServerEvents,
   ServerToClientEvents,
+  SyncReply,
 } from "@trivia/shared";
 import {
   addPlayer,
   allPlayersSubmitted,
   applyDeadlines,
+  awayFor,
   clearInterests,
   isMember,
   isPlayerInRoom,
@@ -28,6 +32,7 @@ import {
   loadQuestions,
   newPlayerId,
   newRoomDoc,
+  photosByKey,
   playerForToken,
   publicRoom,
   questionDeadline,
@@ -69,6 +74,11 @@ type TriviaSocket = Socket<ClientToServerEvents, ServerToClientEvents, {}, Socke
 /** How often each server copy checks its rooms for passed deadlines (question timer, grace). */
 const TICK_MS = Number(process.env.TICK_MS) || 1000;
 
+/** The most time given back for an answer that got stuck on its way here. */
+const MAX_HELD_MS = 10_000;
+
+const NOT_MEMBER = Symbol("not a member");
+
 type Tools = { now: number; close: (message: string) => void };
 type Change<T> = {
   value: T | undefined;
@@ -96,6 +106,8 @@ async function change<T>(
       value = fn(room, { now, close: (message) => (closed = message) });
     }
     if (closed) control.remove();
+    // Someone who isn't a member changes nothing, so don't make everyone catch up.
+    else if (deadlines.changed || (fn && value !== NOT_MEMBER)) room.rev = (room.rev ?? 0) + 1;
     return { value, room: closed ? null : room, closed, deadlines };
   });
 }
@@ -131,7 +143,31 @@ function logRound(store: Store, room: RoomDoc) {
   store.logQuestion(row).catch((error) => console.error("[question_log]", error));
 }
 
-const NOT_MEMBER = Symbol("not a member");
+/**
+ * One line per connection event, so a rough game night can be traced in the logs.
+ * No names: seat is the join order, 0 for the host.
+ */
+function logConnection(
+  event: string,
+  socket: TriviaSocket,
+  room: RoomDoc,
+  playerId: string,
+  details: Record<string, unknown>,
+) {
+  const agent = String(socket.handshake.headers["user-agent"] ?? "");
+  console.log(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      event,
+      roomCode: room.code,
+      seat: room.players.findIndex((player) => player.id === playerId) + 1,
+      device: /iPhone|iPad|Android|Web0S|Tizen|Macintosh|Windows/.exec(agent)?.[0] ?? "other",
+      state: room.state,
+      question: room.currentQuestion + 1,
+      ...details,
+    }),
+  );
+}
 
 export function registerSocketHandlers(
   io: TriviaServer,
@@ -229,12 +265,12 @@ export function registerSocketHandlers(
       const again = await change(store, code, (room) => {
         if (room.sockets[currentId] !== socket.id) return null;
         if (room.hostId === currentId) return "host" as const;
-        return { room: structuredClone(room), token: issueToken(room, currentId) };
+        return { token: issueToken(room, currentId) };
       });
       if (again?.value === "host") {
         return fail("Host controls the room and cannot join as a player.");
       }
-      if (again?.value) return sendJoined(again.value.room, currentId, again.value.token);
+      if (again?.room && again.value) return sendJoined(again.room, currentId, again.value.token);
     }
 
     await leaveCurrentRoom();
@@ -256,13 +292,14 @@ export function registerSocketHandlers(
     const token = parsed.success ? parsed.data.sessionToken : "";
     const code = roomCodeFromToken(token);
     const result = code
-      ? await change(store, code, (room) => {
+      ? await change(store, code, (room, { now }) => {
           const playerId = playerForToken(room, token);
           if (!playerId || !isMember(room, playerId)) return null;
           const previousSocket = room.sockets[playerId];
+          const awayMs = awayFor(room, playerId, now);
           room.sockets[playerId] = socket.id;
           markConnected(room, playerId);
-          return { playerId, previousSocket };
+          return { playerId, previousSocket, awayMs };
         })
       : null;
     if (!code || !result?.room || !result.value) {
@@ -270,18 +307,63 @@ export function registerSocketHandlers(
       socket.emit("session_expired");
       return;
     }
-    const { playerId, previousSocket } = result.value;
+    const { playerId, previousSocket, awayMs } = result.value;
     // If this socket was someone else before, that someone has left.
     if (socket.data.playerId && socket.data.playerId !== playerId) await leaveCurrentRoom();
     if (previousSocket && previousSocket !== socket.id) {
       // Same player open in another tab, or a dead connection: this one wins.
       io.in(previousSocket).socketsLeave(code);
     }
+    logConnection("player_rejoined", socket, result.room, playerId, { awayMs });
     sendJoined(result.room, playerId, token);
     publish(io, store, code, result);
   });
 
   on("leave_room", () => leaveCurrentRoom());
+
+  // Broadcasts can be missed (a sleeping phone, a dropped connection), so every device
+  // asks now and then whether it is up to date. These two only read the room. They skip
+  // the queue above, which the host's start_game holds while the AI writes the quiz.
+  let lastAwake: Awake | null = null;
+  const sync = async (payload: unknown): Promise<SyncReply> => {
+    const reply = (status: SyncReply["status"], room?: RoomDoc): SyncReply => ({
+      now: Date.now(),
+      status,
+      room: room && publicRoom(room),
+    });
+    const parsed = SyncSchema.safeParse(payload);
+    const { playerId, roomCode } = socket.data;
+    if (!parsed.success || !playerId || !roomCode) return reply("unseated");
+    const { rev, clock, reason, awake } = parsed.data;
+    const clockOffMs = Math.round(clock - Date.now());
+    const seat = await store.peek(roomCode, playerId);
+    if (!seat?.socketId) return reply("unseated");
+    if (seat.socketId !== socket.id) return reply("replaced");
+    const behind = seat.rev - rev;
+    const worthLogging = awake !== lastAwake || reason === "wake";
+    if (behind <= 0 && !worthLogging) return reply("ok");
+    const room = await store.getRoom(roomCode);
+    if (!room) return reply("unseated");
+    lastAwake = awake;
+    if (worthLogging) {
+      logConnection("device_sync", socket, room, playerId, { reason, awake, clockOffMs, behind });
+    }
+    return reply("ok", behind > 0 ? room : undefined);
+  };
+  socket.on("sync", (payload, acknowledge) => {
+    if (typeof acknowledge !== "function") return;
+    sync(payload).then(acknowledge, (error) => console.error("[sync]", error));
+  });
+
+  socket.on("get_photos", (payload, acknowledge) => {
+    const { roomCode } = socket.data;
+    const keys: unknown = payload?.keys;
+    if (typeof acknowledge !== "function" || !roomCode || !Array.isArray(keys)) return;
+    store
+      .getRoom(roomCode)
+      .then((room) => acknowledge(room ? photosByKey(room, keys) : {}))
+      .catch((error) => console.error("[get_photos]", error));
+  });
 
   on("update_settings", async (payload) => {
     const parsed = UpdateSettingsSchema.safeParse(payload);
@@ -425,7 +507,7 @@ export function registerSocketHandlers(
       if (!parsed.success) {
         return { accepted: false, message: "That answer could not be submitted.", canRetry: false };
       }
-      const { questionIndex, timerStartedAt, choice, timeMs } = parsed.data;
+      const { questionIndex, timerStartedAt, choice, waitedMs = 0 } = parsed.data;
       if (questionIndex !== room.currentQuestion || timerStartedAt !== room.timerStartedAt) {
         return { accepted: false, message: "This question has ended.", canRetry: false };
       }
@@ -440,7 +522,10 @@ export function registerSocketHandlers(
       if (!room.questions[room.currentQuestion]?.options.includes(choice)) {
         return { accepted: false, message: "Choose one of the answers shown.", canRetry: true };
       }
-      recordAnswer(room, playerId, { choice, timeMs });
+      // Timed here, not on the phone: phone clocks can be seconds off. An answer held up
+      // by a bad connection counts from the tap.
+      const held = Math.min(waitedMs, MAX_HELD_MS);
+      recordAnswer(room, playerId, { choice, timeMs: Math.max(0, now - held - room.timerStartedAt) });
       revealIfEveryoneAnswered(room);
       return { accepted: true, choice };
     });
@@ -492,10 +577,13 @@ export function registerSocketHandlers(
     );
   });
 
-  on("disconnect", async () => {
+  const connectedAt = Date.now();
+  on("disconnect", async (reason) => {
+    const connectedMs = Date.now() - connectedAt;
     // Keep their seat and score. They show as offline only if they aren't back
     // within a few seconds, and are dropped after the grace period.
     await act((room, playerId, { now }) => {
+      logConnection("player_disconnected", socket, room, playerId, { reason, connectedMs });
       delete room.sockets[playerId];
       markDisconnected(room, playerId, now);
     });

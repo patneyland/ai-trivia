@@ -64,7 +64,7 @@ async function run() {
     const playing = roomUpdate(host, (r) => r.state === "playing");
     host.emit("start_game");
     let room = await playing;
-    const answer = { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice: "Mars", timeMs: 900 };
+    const answer = { questionIndex: 0, timerStartedAt: room.timerStartedAt, choice: "Mars" };
 
     // Watch everything the TV sees from here on.
     const seen = [];

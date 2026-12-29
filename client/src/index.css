@@ -162,11 +162,71 @@
     @apply bg-white p-5 text-gray-900;
     box-shadow: 8px 8px 0 var(--ink);
   }
-  .phone-answer {
-    @apply heavy relative flex min-h-[92px] w-full items-end p-4 pt-10 text-left text-xl leading-tight transition-transform;
+  /* Question screen: sized in em, because lib/fit.ts shrinks the font size of
+     .answering until the question and all four answers fit on the screen. */
+  .phone-shell.answering {
+    @apply px-3;
+    min-height: 0;
+    gap: 0.7em;
+    padding-top: 0.7em;
+    padding-bottom: 0.7em;
   }
-  .phone-answer .tag-box {
-    @apply absolute left-4 top-3 text-sm;
+  .answering .ask-top {
+    @apply flex items-center;
+    gap: 0.75em;
+  }
+  .answering .ask-top .heavy {
+    font-size: 1.5em;
+    color: var(--gold);
+  }
+  .answering .ask-top small {
+    font-size: 0.65em;
+    color: var(--cobalt-pale);
+  }
+  .answering .ask-top .pick {
+    @apply min-w-0 flex-1 truncate font-extrabold uppercase;
+    font-size: 0.8em;
+    letter-spacing: 0.05em;
+    color: var(--cobalt-pale);
+  }
+  .answering .ask-top .time {
+    @apply text-center;
+    min-width: 2.5em;
+    padding: 0.1em 0.4em;
+    background: var(--pink);
+    color: var(--ink);
+  }
+  .answering .ask {
+    font-size: 1.4em;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+  .phone-answers {
+    @apply flex flex-1 flex-col;
+    gap: 0.6em;
+  }
+  .phone-answer {
+    @apply heavy flex w-full items-center text-left transition-transform active:translate-y-0.5;
+    flex: 1 0 auto;
+    min-height: 44px;
+    max-height: 9em;
+    gap: 0.7em;
+    padding: 0.5em 0.8em;
+    font-size: 1.25em;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .phone-answer .tag-box { font-size: 0.8em; }
+  .phone-answer svg { width: 1.3em; height: 1.3em; }
+  .phone-answer.chosen { box-shadow: 0 0 0 4px #fff; }
+  .answer-status {
+    @apply font-bold;
+    min-height: 1.4em;
+    font-size: 0.9em;
+  }
+  .answer-status.problem {
+    @apply bg-white text-red-700;
+    padding: 0.3em 0.6em;
   }
 
   /* ---------- TV (host) frame: a 1920x1080 canvas scaled to fit ---------- */
@@ -349,17 +409,20 @@
     top: calc(16 * var(--u));
     font-size: calc(30 * var(--u));
   }
-  .tv .blk .c .av {
-    width: calc(56 * var(--u));
-    height: calc(56 * var(--u));
-    font-size: calc(28 * var(--u));
+  /* margins, not gap: old TV browsers have no flex gap */
+  .tv .faces {
+    @apply flex flex-wrap justify-end;
+    max-width: calc(840 * var(--u));
     letter-spacing: 0;
   }
-  .tv .blk.out .c .av {
-    width: calc(44 * var(--u));
-    height: calc(44 * var(--u));
-    font-size: calc(22 * var(--u));
-    box-shadow: 0 0 0 calc(4 * var(--u)) var(--cobalt-pale);
+  .tv .blk.out .faces { max-width: calc(255 * var(--u)); }
+  .tv .faces .av {
+    margin: calc(4 * var(--u)) 0 calc(4 * var(--u)) calc(9 * var(--u));
+    box-shadow: 0 0 0 calc(4 * var(--u)) #fff;
+  }
+  .tv .blk.out .faces .av {
+    margin-left: calc(8 * var(--u));
+    box-shadow: 0 0 0 calc(3 * var(--u)) var(--cobalt-pale);
   }
   .tv .stamp {
     font-size: calc(24 * var(--u));
@@ -381,8 +444,9 @@
     @apply relative flex min-h-0 flex-col overflow-hidden;
     background: var(--tomato);
     color: var(--ink);
-    padding: calc(36 * var(--u)) calc(40 * var(--u));
+    padding: calc(28 * var(--u)) calc(32 * var(--u));
   }
+  .tv .scores .head { @apply flex items-center justify-between; }
   .tv .kicker {
     @apply heavy inline-block self-start;
     font-size: calc(26 * var(--u));
@@ -391,55 +455,52 @@
     color: hsl(8 96% 66%);
     padding: calc(6 * var(--u)) calc(16 * var(--u));
   }
+  /* Score rows: --r is the row height, set in Room.tsx so that all players fit. */
   .tv .rows {
-    @apply flex min-h-0 flex-col;
-    margin-top: calc(30 * var(--u));
-    gap: calc(26 * var(--u));
+    @apply flex flex-none flex-col;
+    margin-top: calc(16 * var(--u));
   }
   .tv .row {
     @apply flex items-center;
-    gap: calc(16 * var(--u));
+    height: var(--r);
+    gap: calc(14 * var(--u));
     border-bottom: calc(3 * var(--u)) solid hsl(260 50% 10% / 0.35);
-    padding-bottom: calc(8 * var(--u));
   }
   .tv .row:last-child { border-bottom: 0; }
   .tv .rated {
     @apply heavy uppercase;
-    margin-top: calc(18 * var(--u));
     font-size: calc(20 * var(--u));
     letter-spacing: calc(2 * var(--u));
     opacity: 0.75;
   }
   .tv .row .av {
-    width: calc(52 * var(--u));
-    height: calc(52 * var(--u));
-    font-size: calc(26 * var(--u));
-    box-shadow: 0 0 0 calc(4 * var(--u)) var(--ink);
+    width: calc(0.66 * var(--r));
+    height: calc(0.66 * var(--r));
+    font-size: calc(0.33 * var(--r));
+    box-shadow: 0 0 0 calc(3 * var(--u)) var(--ink);
   }
   .tv .row .nm {
     @apply heavy flex-1 truncate;
-    font-size: calc(32 * var(--u));
+    font-size: calc(10 * var(--u) + 0.29 * var(--r));
   }
   .tv .row .tm {
+    @apply flex-none;
     font-weight: 900;
     font-size: calc(20 * var(--u));
     opacity: 0.7;
   }
   .tv .row .g {
-    @apply heavy text-right;
-    font-size: calc(36 * var(--u));
-    width: calc(130 * var(--u));
+    @apply heavy flex-none text-right;
+    font-size: calc(10 * var(--u) + 0.3 * var(--r));
+    width: calc(112 * var(--u));
   }
   .tv .row .g.z { opacity: 0.45; }
   .tv .row .tot {
-    @apply heavy text-right;
+    @apply heavy flex-none text-right;
     font-size: calc(24 * var(--u));
-    width: calc(100 * var(--u));
+    width: calc(94 * var(--u));
     opacity: 0.8;
   }
-  .tv .rows.tight .row .av { width: calc(40 * var(--u)); height: calc(40 * var(--u)); font-size: calc(20 * var(--u)); }
-  .tv .rows.tight .row .nm { font-size: calc(26 * var(--u)); }
-  .tv .rows.tight .row .g { font-size: calc(28 * var(--u)); }
 
   .tv .next {
     @apply heavy flex items-center justify-center uppercase transition-transform;
@@ -523,15 +584,15 @@
     @apply absolute;
     right: calc(-14 * var(--u));
     bottom: calc(-10 * var(--u));
-    font-size: calc(18 * var(--u));
-    padding: 0 calc(6 * var(--u)) 0 calc(3 * var(--u));
+    font-size: calc(8 * var(--u) + 0.12 * var(--r));
+    padding: 0 calc(5 * var(--u)) 0 calc(2 * var(--u));
     border-radius: calc(14 * var(--u));
     background: var(--ink);
     color: #fff;
     opacity: 1;
   }
   .tv .row .av-wrap .streak.hot { background: linear-gradient(180deg, #ffcf3a, #ff5a1f); color: var(--ink); }
-  .tv .row .av-wrap .streak svg { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+  .tv .row .av-wrap .streak svg { width: 1em; height: 1em; }
   .tv .row .up {
     @apply heavy;
     font-size: calc(20 * var(--u));
@@ -574,32 +635,35 @@
     letter-spacing: calc(2 * var(--u));
     margin-top: calc(6 * var(--u));
   }
-  .tv .plist {
-    @apply flex flex-col;
-    gap: calc(14 * var(--u));
-  }
+  /* Player lists (lobby, results): --r is the row height including the space below. */
+  .tv .plist { @apply flex flex-col; }
+  .tv .plist.two { @apply grid content-start grid-cols-2; column-gap: calc(16 * var(--u)); }
   .tv .prow {
-    @apply heavy flex items-center;
-    gap: calc(22 * var(--u));
-    padding: calc(16 * var(--u)) calc(24 * var(--u));
-    font-size: calc(38 * var(--u));
+    @apply heavy flex min-w-0 flex-none items-center;
+    height: calc(0.88 * var(--r));
+    margin-bottom: calc(0.12 * var(--r));
+    gap: calc(20 * var(--u));
+    padding: 0 calc(22 * var(--u));
+    font-size: calc(6 * var(--u) + 0.28 * var(--r));
     background: hsl(228 92% 45% / 0.72);
     border: calc(4 * var(--u)) solid var(--cobalt-line);
   }
+  .tv .prow .place { width: calc(60 * var(--u)); }
   .tv .prow.ready { background: #fff; color: var(--ink); border-color: #fff; }
   .tv .prow.away { opacity: 0.5; }
   .tv .prow .av {
-    width: calc(60 * var(--u));
-    height: calc(60 * var(--u));
-    font-size: calc(30 * var(--u));
+    width: calc(0.53 * var(--r));
+    height: calc(0.53 * var(--r));
+    font-size: calc(0.265 * var(--r));
     box-shadow: 0 0 0 calc(4 * var(--u)) var(--ink);
   }
   .tv .prow .st {
     @apply ml-auto uppercase;
-    font-size: calc(22 * var(--u));
-    letter-spacing: calc(2 * var(--u));
+    font-size: calc(20 * var(--u));
+    letter-spacing: calc(1 * var(--u));
+    white-space: nowrap;
   }
-  .tv .prow.first { background: var(--gold); color: var(--ink); border-color: var(--gold); font-size: calc(50 * var(--u)); }
+  .tv .prow.first { background: var(--gold); color: var(--ink); border-color: var(--gold); font-size: calc(6 * var(--u) + 0.38 * var(--r)); }
   .tv .prow.second { background: #fff; color: var(--ink); border-color: #fff; }
   .tv .prow.third { background: var(--lilac); color: var(--ink); border-color: var(--lilac); }
   .tv .prow .score { @apply ml-auto; }
@@ -698,12 +762,10 @@
 .no-flexgap .tv .ticker .right > * + * { margin-left: calc(14 * var(--u)); }
 .no-flexgap .tv .pick > * + * { margin-left: calc(14 * var(--u)); }
 .no-flexgap .tv .blk .c > * + * { margin-left: calc(10 * var(--u)); }
-.no-flexgap .tv .row > * + * { margin-left: calc(16 * var(--u)); }
-.no-flexgap .tv .prow > * + * { margin-left: calc(22 * var(--u)); }
+.no-flexgap .tv .row > * + * { margin-left: calc(14 * var(--u)); }
+.no-flexgap .tv .prow > * + * { margin-left: calc(20 * var(--u)); }
 .no-flexgap .tv .banner > * + * { margin-left: calc(10 * var(--u)); }
 .no-flexgap .tv .side > * + * { margin-top: calc(22 * var(--u)); }
-.no-flexgap .tv .rows > * + * { margin-top: calc(26 * var(--u)); }
-.no-flexgap .tv .plist > * + * { margin-top: calc(14 * var(--u)); }
 .no-flexgap .tv .ticker > .right,
 .no-flexgap .tv .prow > .st,
 .no-flexgap .tv .prow > .score { margin-left: auto; }
