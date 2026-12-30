@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const client = require("../server/dist/ai/client");
 const pipeline = require("../server/dist/ai/pipeline");
+const { topicKey } = require("../shared/dist");
 
 // spreadShuffle (pure): same items, and no two in a row from one group when avoidable.
 {
@@ -19,8 +20,8 @@ const pipeline = require("../server/dist/ai/pipeline");
 // topUpPlan (pure): asks again for exactly what each topic is missing, plus one spare.
 {
   const targets = new Map([
-    ["space", { interest: "Space", target: 5 }],
-    ["dallas mavericks", { interest: "Dallas Mavericks", target: 5 }],
+    [topicKey("Space"), { interest: "Space", target: 5 }],
+    [topicKey("Dallas Mavericks"), { interest: "Dallas Mavericks", target: 5 }],
   ]);
   const kept = [...Array(5)].map(() => ({ interest: "Space" })).concat([{ interest: "Dallas Mavericks" }, { interest: "dallas mavericks" }]);
   assert.deepEqual(pipeline.topUpPlan(targets, kept, 10), [{ interest: "Dallas Mavericks", questions: 4 }]);

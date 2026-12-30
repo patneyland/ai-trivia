@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Question, GenerationStage, GenerationProgress } from "@trivia/shared";
+import { topicKey } from "@trivia/shared";
 import { randomUUID } from "crypto";
 import { chat, getModel } from "./client";
 import { PROMPTS } from "./prompts";
@@ -61,7 +62,7 @@ function normalizeTopicValue(value: string | undefined, fallback: string): strin
 
 function interpolate(template: string, vars: Record<string, string>): string {
   return Object.entries(vars).reduce(
-    (acc, [key, value]) => acc.replaceAll(`{{${key}}}`, value),
+    (acc, [key, value]) => acc.replaceAll(`{{${key}}}`, () => value),
     template
   );
 }
@@ -141,11 +142,12 @@ function structuredLog(payload: Record<string, unknown>, level: "log" | "error" 
 async function callModel(
   prompt: string,
   context: ModelCallContext,
+  timeoutMs: number,
   allowSearch = false,
   searchResults = 5
 ): Promise<ModelCallResult> {
   const startedAtMs = Date.now();
-  const result = await chat({ prompt, webSearch: allowSearch, searchResults });
+  const result = await chat({ prompt, webSearch: allowSearch, searchResults, timeoutMs });
 
   structuredLog({
     event: "openrouter_cost",
@@ -184,55 +186,109 @@ async function callModel(
   };
 }
 
-// Run async work with at most `limit` in flight, keeping input order.
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i], i);
+/** Runs async work with at most `limit` in flight, shared by everything given to it. */
+function limiter(limit: number) {
+  let free = limit;
+  const waiting: (() => void)[] = [];
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free += 1;
     }
-  });
-  await Promise.all(workers);
-  return out;
+  };
 }
 
-// Take questions round-robin across interests so every player's picks show up.
-const topicKey = (value: string) => value.trim().toLowerCase();
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Tries twice: one bad reply or a busy AI service shouldn't cost questions. */
+async function tryTwice<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch {
+    await sleep(RETRY_DELAY_MS);
+    return work();
+  }
+}
+
+/** Questions per writing call. A reply holds about 50, and shorter calls finish sooner. */
+const WRITE_BATCH = 15;
+/** Fact-checks running at once. */
+const CHECKS_AT_ONCE = 10;
+const RETRY_DELAY_MS = 500;
+/** Calls normally take 25s (writing) and 2s (checking). */
+const WRITE_TIMEOUT_MS = 60_000;
+const CHECK_TIMEOUT_MS = 25_000;
+/** Nothing new is written after this, so a slow night still gets its game (see GENERATION_TIMEOUT_MS). */
+const WRITE_UNTIL_MS = 100_000;
+const MAX_TOP_UPS = 2;
 
 /** Players with interests, or (no player info, e.g. the sample script) one seat per interest. */
 function seatsFor(interests: string[], players?: Seat[]): Seat[] {
   const seats = (players ?? [])
-    .map((seat) => ({ name: seat.name, interests: seat.interests.map((i) => i.trim()).filter(Boolean) }))
+    .map((seat) => {
+      const own = new Map(seat.interests.filter((i) => i.trim()).map((i) => [topicKey(i), i.trim()]));
+      return { name: seat.name, interests: [...own.values()] };
+    })
     .filter((seat) => seat.interests.length);
   return seats.length ? seats : interests.map((interest) => ({ name: interest, interests: [interest] }));
 }
+
+type PlanEntry = { interest: string; questions: number };
 
 /** Split n as evenly as possible into k parts (earlier parts get the remainder). */
 function evenSplit(n: number, k: number): number[] {
   return Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
 }
 
-/** Questions wanted per interest: an even share per player, then split across that player's interests. */
-export function interestTargets(seats: Seat[], count: number): Map<string, { interest: string; target: number }> {
-  const targets = new Map<string, { interest: string; target: number }>();
+type Targets = Map<string, { interest: string; target: number }>;
+
+/**
+ * Questions wanted per topic: an even share per player, split across that player's
+ * topics. A topic several players picked gets one player's share, not one each; what
+ * that frees goes to the players with the fewest questions on their topics.
+ */
+export function interestTargets(seats: Seat[], count: number): Targets {
+  const targets: Targets = new Map();
+  const pickers = new Map<string, number>();
   evenSplit(count, seats.length).forEach((share, s) => {
     const own = seats[s].interests;
     evenSplit(share, own.length).forEach((n, i) => {
       const key = topicKey(own[i]);
       const entry = targets.get(key) ?? { interest: own[i], target: 0 };
-      entry.target += n;
+      entry.target = Math.max(entry.target, n);
       targets.set(key, entry);
+      pickers.set(key, (pickers.get(key) ?? 0) + 1);
     });
   });
+  const of = (key: string) => targets.get(key)!.target;
+  const fewest = <T>(items: T[], size: (item: T) => number) =>
+    items.reduce((best, item) => (size(item) < size(best) ? item : best));
+  const seatKeys = seats.map((seat) => seat.interests.map(topicKey));
+  const withOwnTopic = seatKeys
+    .map((all) => ({ all, solo: all.filter((key) => pickers.get(key) === 1) }))
+    .filter((seat) => seat.solo.length);
+  let freed = count - [...targets.values()].reduce((sum, entry) => sum + entry.target, 0);
+  for (; freed > 0 && targets.size; freed -= 1) {
+    const topics = withOwnTopic.length
+      ? fewest(withOwnTopic, (seat) => seat.all.reduce((sum, key) => sum + of(key), 0)).solo
+      : [...targets.keys()];
+    targets.get(fewest(topics, of))!.target += 1;
+  }
   return targets;
 }
 
 /** The seat interest a question's interest belongs to (exact, else one containing the other). */
 function matchInterest(interest: string, keys: Set<string>): string | undefined {
   const k = topicKey(interest);
-  return keys.has(k) ? k : [...keys].find((key) => key && (k.includes(key) || key.includes(k)));
+  if (keys.has(k)) return k;
+  // Whole words only: "art" is not in "Star Wars trivia party".
+  const within = (part: string, whole: string) => !!part && ` ${whole} `.includes(` ${part} `);
+  return [...keys].find((key) => within(key, k) || within(k, key));
 }
 
 /**
@@ -241,7 +297,7 @@ function matchInterest(interest: string, keys: Set<string>): string | undefined 
  * every interest has enough.
  */
 export function topUpPlan(
-  targets: Map<string, { interest: string; target: number }>,
+  targets: Targets,
   kept: { interest: string }[],
   count: number,
 ): { interest: string; questions: number }[] {
@@ -291,46 +347,49 @@ function ownerOf(seats: Seat[]) {
 }
 
 /**
- * Pick count questions so each player gets an even share of questions about their own
- * interests, taking turns (player A, player B, A, B...). If a player's pool runs dry,
- * the rest is filled from whatever is left.
+ * Pick count questions: each topic up to its target, taking turns. If a topic runs dry,
+ * the rest is filled evenly from whatever is left.
  */
 export function balanceByPlayer<T extends { interest: string }>(items: T[], seats: Seat[], count: number): T[] {
-  const pools = new Map<string, T[]>();
-  const keys = new Set(seats.flatMap((seat) => seat.interests.map(topicKey)));
+  const targets = interestTargets(seats, count);
+  const keys = new Set(targets.keys());
+  const pools = new Map<string, T[]>([...keys].map((key) => [key, []]));
   const other: T[] = [];
-  for (const item of items) {
-    const match = matchInterest(item.interest, keys);
-    if (match) {
-      const pool = pools.get(match) ?? [];
-      pool.push(item);
-      pools.set(match, pool);
-    } else other.push(item);
-  }
-  const quota = evenSplit(count, seats.length);
-  const cursor = seats.map(() => 0);
+  for (const item of items) (pools.get(matchInterest(item.interest, keys) ?? "") ?? other).push(item);
   const picked: T[] = [];
-  let progress = true;
-  while (picked.length < count && progress) {
-    progress = false;
-    seats.forEach((seat, s) => {
-      if (quota[s] <= 0 || picked.length >= count) return;
-      for (let tries = 0; tries < seat.interests.length; tries += 1) {
-        const key = topicKey(seat.interests[cursor[s] % seat.interests.length]);
-        cursor[s] += 1;
-        const item = pools.get(key)?.shift();
-        if (item) {
-          picked.push(item);
-          quota[s] -= 1;
-          progress = true;
-          return;
-        }
+  const takeTurns = (room: (key: string, taken: number) => boolean) => {
+    const taken = new Map<string, number>();
+    for (let progress = true; progress; ) {
+      progress = false;
+      for (const [key, pool] of pools) {
+        const n = taken.get(key) ?? 0;
+        if (picked.length >= count || !pool.length || !room(key, n)) continue;
+        picked.push(pool.shift()!);
+        taken.set(key, n + 1);
+        progress = true;
       }
-    });
+    }
+  };
+  takeTurns((key, taken) => taken < targets.get(key)!.target);
+  takeTurns(() => true);
+  return picked.concat(other.slice(0, count - picked.length));
+}
+
+/** Splits a writing plan into calls of at most WRITE_BATCH questions. */
+export function writeBatches(plan: PlanEntry[]): PlanEntry[][] {
+  const batches: PlanEntry[][] = [];
+  const size = (batch: PlanEntry[]) => batch.reduce((sum, entry) => sum + entry.questions, 0);
+  for (const { interest, questions } of plan) {
+    // A big topic is split into its own calls, one after the other.
+    for (let left = questions; left > 0; left -= WRITE_BATCH) {
+      const entry = { interest, questions: Math.min(left, WRITE_BATCH) };
+      const fits =
+        questions <= WRITE_BATCH && batches.find((batch) => size(batch) + entry.questions <= WRITE_BATCH);
+      if (fits) fits.push(entry);
+      else batches.push([entry]);
+    }
   }
-  const leftovers = [...pools.values()].flat().concat(other);
-  while (picked.length < count && leftovers.length) picked.push(leftovers.shift()!);
-  return picked;
+  return batches;
 }
 
 // Debug detail about each question, for offline review (not sent to players).
@@ -461,68 +520,108 @@ export async function generateQuestionsWithReport(
       .filter(([, entry]) => entry.target > 0)
       .map(([key, entry]) => ({ interest: entry.interest, ready: Math.min(passedBy.get(key) ?? 0, entry.target), wanted: entry.target }));
 
+  const checkSlot = limiter(CHECKS_AT_ONCE);
+  type Written = { interest: string; text: string; answer: string; wrong: string[]; story: string };
+  /** Everything written so far, so later calls don't write it again. */
+  const allWritten: Written[] = [];
+
+  // One call writes questions, wrong answers and stories for a few topics.
+  const writeBatch = async (batch: PlanEntry[]): Promise<Written[]> => {
+    const topics = new Set(batch.map((entry) => topicKey(entry.interest)));
+    const before = allWritten.filter((q) => topics.has(topicKey(q.interest)));
+    const prompt = interpolate(PROMPTS.questionWriting, {
+      INTERESTS: JSON.stringify(batch, null, 2),
+      QUESTION_COUNT: String(batch.reduce((sum, entry) => sum + entry.questions, 0)),
+      ALREADY_WRITTEN: before.length
+        ? `\nAlready written for this game. Do not repeat these questions or reuse their answers:\n${before
+            .map((q) => `- ${q.text} (${q.answer})`)
+            .join("\n")}\n`
+        : "",
+    });
+    const written = await tryTwice(async () => {
+      const response = await callModel(prompt, { stage: "question_formulation", roomCode, runId }, WRITE_TIMEOUT_MS);
+      addCallCost(response);
+      return QuestionWritingSchema.parse(JSON.parse(extractJson(response.text))).questions.map((q) => ({
+        interest: normalizeTopicValue(q.interest, "General"),
+        text: q.text.trim(),
+        answer: q.answer.trim(),
+        wrong: q.wrong,
+        story: (q.story ?? "").trim(),
+      }));
+    });
+    allWritten.push(...written);
+    return written;
+  };
+
   // One round: write the plan, fact-check each question, keep the ones that pass.
-  const runRound = async (plan: { interest: string; questions: number }[], topUp: boolean) => {
-  onProgress?.({
-    stage: "question_formulation",
-    message: topUp ? "Writing a few more questions..." : "Writing questions...",
-    percent: topUp ? 90 : 5,
-    topics: topicsNow(),
-  });
-
-  // Step 1: one call writes questions, wrong answers and stories, with a few
-  // spares because the fact-check drops some.
-  const writeCount = plan.reduce((sum, entry) => sum + entry.questions, 0);
-  const writePrompt = interpolate(PROMPTS.questionWriting, {
-    INTERESTS: JSON.stringify(plan, null, 2),
-    QUESTION_COUNT: String(writeCount),
-  });
-  const writeResponse = await callModel(writePrompt, {
-    stage: "question_formulation",
-    roomCode,
-    runId,
-  });
-  addCallCost(writeResponse);
-  const written = QuestionWritingSchema.parse(JSON.parse(extractJson(writeResponse.text))).questions.map((q) => ({
-    interest: normalizeTopicValue(q.interest, "General"),
-    text: q.text.trim(),
-    answer: q.answer.trim(),
-    wrong: q.wrong,
-    story: (q.story ?? "").trim(),
-  }));
-
-  onProgress?.({
-    stage: "fact_extraction",
-    message: topUp ? "Checking the new ones..." : "Fact-checking every question...",
-    percent: topUp ? 92 : 50,
-    checked: 0,
-    total: written.length,
-    topics: topicsNow(),
-  });
+  // Writing calls run side by side, and each one's questions are checked as they arrive.
+  let percent = 0; // never goes backwards
+  const runRound = async (plan: PlanEntry[], topUp: boolean) => {
+  let total = plan.reduce((sum, entry) => sum + entry.questions, 0);
+  let writtenCount = 0;
   let checked = 0;
-  const passedThisRound: { text: string; answer: string }[] = [];
+  const report = () => {
+    const done = (0.45 * Math.min(writtenCount, total) + 0.4 * checked) / total;
+    onProgress?.({
+      stage: writtenCount ? "fact_extraction" : "question_formulation",
+      message: !writtenCount
+        ? topUp ? "Writing a few more questions..." : "Writing questions..."
+        : topUp ? "Checking the new ones..." : "Fact-checking every question...",
+      percent: (percent = Math.max(percent, Math.round(topUp ? 90 + 9 * done : 5 + 100 * done))),
+      ...(writtenCount ? { checked, total } : {}),
+      topics: topicsNow(),
+    });
+  };
+  report();
 
-  // Step 2: one web-searched check per question, in parallel.
-  const roundReviews: QuestionReview[] = await mapLimit(written, 6, async (q) => {
-    const review = await checkOne(q);
+  const passedThisRound: { text: string; answer: string }[] = [];
+  const check = async (q: Written) => {
+    const review = await checkSlot(() => checkOne(q));
     checked += 1;
     if (!dropReasonFor(review) && ![...finalizedQuestions, ...passedThisRound].some((x) => isRepeatQuestion(x, review))) {
       passedThisRound.push(review);
       const key = matchInterest(review.interest, targetKeys);
       if (key) passedBy.set(key, (passedBy.get(key) ?? 0) + 1);
     }
-    onProgress?.({
-      stage: "fact_extraction",
-      message: topUp ? "Checking the new ones..." : "Fact-checking every question...",
-      percent: topUp ? 92 + Math.round((6 * checked) / written.length) : 50 + Math.round((40 * checked) / written.length),
-      checked,
-      total: written.length,
-      topics: topicsNow(),
-    });
+    report();
     return review;
-  });
+  };
 
-  async function checkOne(q: (typeof written)[number]): Promise<QuestionReview> {
+  // A topic too big for one call is written one call at a time, each told what came before.
+  const chains = new Map<string, PlanEntry[][]>();
+  for (const batch of writeBatches(plan)) {
+    const key = topicKey(batch[0].interest);
+    chains.set(key, [...(chains.get(key) ?? []), batch]);
+  }
+  let lastError: unknown;
+  const checks: Promise<QuestionReview>[] = [];
+  await Promise.all(
+    [...chains.values()].map(async (chain) => {
+      for (const batch of chain) {
+        const wanted = batch.reduce((sum, entry) => sum + entry.questions, 0);
+        if (Date.now() - startedAt > WRITE_UNTIL_MS) {
+          total -= wanted;
+          continue;
+        }
+        try {
+          const written = await writeBatch(batch);
+          writtenCount += written.length;
+          total += written.length - wanted;
+          checks.push(...written.map(check));
+          if (written.length) report();
+        } catch (error) {
+          // The other calls carry on; a top-up round writes what this one didn't.
+          lastError = error;
+          total -= wanted;
+          structuredLog({ event: "writing_failed", roomCode, runId, wanted, error: error instanceof Error ? error.message : String(error) }, "error");
+        }
+      }
+    })
+  );
+  if (!writtenCount && lastError) throw lastError;
+  const roundReviews = await Promise.all(checks);
+
+  async function checkOne(q: Written): Promise<QuestionReview> {
     const base = { ...q, note: "", source: "", sourceUrl: "", kept: false };
     try {
       const checkPrompt = interpolate(PROMPTS.factCheck, {
@@ -531,17 +630,11 @@ export async function generateQuestionsWithReport(
         STORY: q.story,
       });
       // Models sometimes answer a web-searched check in prose; ask once more.
-      let check: z.infer<typeof FactCheckSchema> | null = null;
-      for (let attempt = 0; attempt < 2 && !check; attempt += 1) {
-        const checkResponse = await callModel(checkPrompt, { stage: "fact_extraction", roomCode, runId }, true, 3);
-        addCallCost(checkResponse);
-        try {
-          check = FactCheckSchema.parse(JSON.parse(extractJson(checkResponse.text)));
-        } catch (parseError) {
-          if (attempt === 1) throw parseError;
-        }
-      }
-      if (!check) throw new Error("fact-check returned nothing usable");
+      const check = await tryTwice(async () => {
+        const response = await callModel(checkPrompt, { stage: "fact_extraction", roomCode, runId }, CHECK_TIMEOUT_MS, true, 3);
+        addCallCost(response);
+        return FactCheckSchema.parse(JSON.parse(extractJson(response.text)));
+      });
       // A changed answer would no longer match the wrong answers: drop it instead.
       const answerChanged = !!check.answer && normalizeOption(check.answer) !== normalizeOption(q.answer);
       return {
@@ -586,17 +679,27 @@ export async function generateQuestionsWithReport(
 
   };
 
-  await runRound(plan, false);
-  // The fact-check can drop more than the spares cover: write what's missing once more.
-  const shortfall = topUpPlan(targets, finalizedQuestions, questionCount);
-  if (shortfall.length) {
+  let topUpsDone = 0;
+  let firstError: unknown;
+  try {
+    await runRound(plan, false);
+  } catch (error) {
+    firstError = error;
+  }
+  // The fact-check can drop more than the spares cover: write what's missing.
+  while (topUpsDone < MAX_TOP_UPS && Date.now() - startedAt < WRITE_UNTIL_MS) {
+    const shortfall = topUpPlan(targets, finalizedQuestions, questionCount);
+    // The last round only fills real gaps; one topic a question short is fine by then.
+    if (!shortfall.length || (topUpsDone > 0 && finalizedQuestions.length >= questionCount)) break;
     try {
       await runRound(shortfall, true);
     } catch (error) {
-      // A short game beats no game: keep what passed the first round.
+      // A short game beats no game: keep what passed so far.
       structuredLog({ event: "top_up_failed", roomCode, runId, error: error instanceof Error ? error.message : String(error) }, "error");
     }
+    topUpsDone += 1;
   }
+  if (!finalizedQuestions.length && firstError) throw firstError;
 
   onProgress?.({
     stage: "complete",

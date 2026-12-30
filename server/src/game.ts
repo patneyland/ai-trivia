@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import type { Player, Question, Rating, Room } from "@trivia/shared";
-import { scoreAnswer } from "@trivia/shared";
+import { scoreAnswer, topicKey } from "@trivia/shared";
 
 // Game rules as plain functions on a room document. No timers, no maps, no I/O:
 // the store loads a room, these change it, the store saves it. That is what lets
@@ -29,11 +29,11 @@ export type RoomDoc = Room & {
 
 export const PLAYER_GRACE_MS = Number(process.env.PLAYER_GRACE_MS) || 2 * 60_000;
 export const HOST_GRACE_MS = Number(process.env.HOST_GRACE_MS) || 5 * 60_000;
-/** A generation that hasn't reported back by now has died with its server copy. */
 /** How long a dropped connection may take to come back before anyone sees it. */
 export const BLIP_MS = Number(process.env.BLIP_MS) || 5_000;
+/** A generation that hasn't reported back by now has died with its server copy. */
 export const GENERATION_TIMEOUT_MS =
-  Number(process.env.GENERATION_TIMEOUT_MS) || 4 * 60_000;
+  Number(process.env.GENERATION_TIMEOUT_MS) || 5 * 60_000;
 
 const ROOM_CODE_LENGTH = 6;
 const DEFAULTS = { questionCount: 10, timerSeconds: 20 } as const;
@@ -390,16 +390,14 @@ export function questionLogRow(room: RoomDoc): QuestionLogRow | null {
   for (const [id, rating] of Object.entries(room.ratings?.[String(index)] ?? {})) {
     ratings[nameOf(id)] = rating;
   }
-  const key = question.interest.trim().toLowerCase();
-  const owner = room.players.find((player) =>
-    player.interests.some((value) => value.trim().toLowerCase() === key),
-  );
+  const key = topicKey(question.interest);
+  const owners = room.players.filter((player) => player.interests.some((value) => topicKey(value) === key));
   return {
     gameId: room.gameId,
     roomCode: room.code,
     questionIndex: index,
     interest: question.interest,
-    pickedBy: owner?.name ?? null,
+    pickedBy: owners.map((player) => player.name).join(", ") || null,
     question,
     answers,
     ratings,
@@ -455,7 +453,8 @@ export function nextDue(room: RoomDoc): number | null {
 
 // ---- What phones see ----
 
-const NOT_SENT: Question = { interest: "", subInterest: "", text: "", options: [], answer: "" };
+/** Stands in for a question that isn't on screen. Empty, as a long game has many. */
+const NOT_SENT = {} as Question;
 
 /** Just the current question's entry of a per-question record. */
 function onlyCurrent<T>(room: Room, record: Record<string, T>): Record<string, T> {

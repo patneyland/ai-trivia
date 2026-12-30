@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import type { GenerationProgress, Rating, Room as RoomType } from "@trivia/shared";
-import { AVATARS, scoreAnswer } from "@trivia/shared";
+import { AVATARS, scoreAnswer, topicKey } from "@trivia/shared";
 import confetti from "canvas-confetti";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -47,22 +47,11 @@ import {
 import { keepAwake } from "../lib/awake";
 import { useFitToScreen } from "../lib/fit";
 import { fetchPhotos, usePhoto } from "../lib/photos";
+import { mixed, TOPIC_IDEAS } from "../lib/topics";
 import { reconnect, serverNow, startSync } from "../lib/sync";
 
-const TOPICS = [
-  "History",
-  "Science",
-  "Movies",
-  "Music",
-  "Sports",
-  "Technology",
-  "Art",
-  "Geography",
-  "Literature",
-  "Food",
-  "Nature",
-  "Space",
-];
+/** Topic ideas on the phone at a time. */
+const IDEAS_SHOWN = 6;
 
 function sortByScore(players: RoomType["players"]) {
   return [...players].sort((a, b) => b.score - a.score);
@@ -144,7 +133,10 @@ function useSmoothProgress(p: GenerationProgress, active: boolean, done: boolean
   return shown;
 }
 
-const sameTopic = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const sameTopic = (a: string, b: string) => topicKey(a) === topicKey(b);
+
+/** More dots than this don't fit, so bigger topics show a count. */
+const MOST_DOTS = 8;
 
 /** Ready/wanted for one interest, from the latest progress update. */
 function topicProgress(progress: GenerationProgress, interest: string) {
@@ -153,6 +145,7 @@ function topicProgress(progress: GenerationProgress, interest: string) {
 
 /** One dot per question the game needs from this topic; filled as each passes its fact-check. */
 function TopicDots({ ready, wanted }: { ready: number; wanted: number }) {
+  if (wanted > MOST_DOTS) return <span className="shrink-0">{ready}/{wanted}</span>;
   return (
     <span className="dots" aria-label={`${ready} of ${wanted} questions ready`}>
       {Array.from({ length: wanted }, (_, i) => (
@@ -285,13 +278,10 @@ function streakMoment(players: RoomType["players"]) {
   return null;
 }
 
-/** The player whose interest this question came from, if one matches. */
-function pickOwner(interest: string, players: RoomType["players"]) {
-  const key = interest.trim().toLowerCase();
-  if (!key) return undefined;
-  return players.find((player) =>
-    player.interests.some((value) => value.trim().toLowerCase() === key),
-  );
+/** The players whose topic this question came from. */
+function pickOwners(interest: string, players: RoomType["players"]) {
+  if (!interest.trim()) return [];
+  return players.filter((player) => player.interests.some((value) => sameTopic(value, interest)));
 }
 
 /** TV lobby setting: label, minus, value, plus. */
@@ -311,7 +301,7 @@ function Stepper(props: {
         type="button"
         aria-label={`Fewer ${label.toLowerCase()}`}
         disabled={value <= min}
-        onClick={() => onChange(Math.max(min, value - step))}
+        onClick={() => onChange(Math.max(min, Math.ceil(value / step - 1) * step))}
       >
         &minus;
       </button>
@@ -320,7 +310,7 @@ function Stepper(props: {
         type="button"
         aria-label={`More ${label.toLowerCase()}`}
         disabled={value >= max}
-        onClick={() => onChange(Math.min(max, value + step))}
+        onClick={() => onChange(Math.min(max, Math.floor(value / step + 1) * step))}
       >
         +
       </button>
@@ -377,6 +367,7 @@ export function Room() {
   const [progress, setProgress] = useState<GenerationProgress>({ stage: "topic_expansion", message: "", percent: 0 });
   const [error, setError] = useState("");
   const [interests, setInterests] = useState([""]);
+  const [ideas, setIdeas] = useState(() => mixed(TOPIC_IDEAS));
   const [selectedChoice, setSelectedChoice] = useState("");
   const [timeLeft, setTimeLeft] = useState(0);
   const [answerStatus, setAnswerStatus] = useState<
@@ -814,8 +805,14 @@ export function Room() {
   const total = room.questions.length || room.questionCount;
   const qNumber = room.currentQuestion + 1;
   const isLast = qNumber >= room.questions.length;
-  const owner = question ? pickOwner(question.interest, room.players) : undefined;
   const topicLabel = (question?.interest?.trim() || "General").toUpperCase();
+  const owners = question ? pickOwners(question.interest, room.players) : [];
+  const pickedBy =
+    owners.length > 2
+      ? `${owners[0].name} + ${owners.length - 1} others' pick`
+      : owners.length
+        ? `${owners.map((player) => player.name).join(" & ")}'s pick`
+        : topicLabel;
   const clockPct = room.timerSeconds
     ? Math.max(0, Math.min(100, (timeLeft / room.timerSeconds) * 100))
     : 0;
@@ -922,7 +919,7 @@ export function Room() {
                 value={room.questionCount}
                 min={5}
                 max={serverConfig?.maxQuestions ?? 50}
-                step={1}
+                step={5}
                 onChange={(questionCount) =>
                   socket.emit("update_settings", { questionCount, timerSeconds: room.timerSeconds })
                 }
@@ -1052,8 +1049,10 @@ export function Room() {
             {question.text}
           </div>
           <div className="pick">
-            {owner && <Avatar players={room.players} name={owner.name} />}
-            <span>{owner ? `${owner.name}'s pick` : topicLabel} &middot; question {qNumber} of {total}</span>
+            {owners.slice(0, 2).map((player) => (
+              <Avatar key={player.id} players={room.players} name={player.name} />
+            ))}
+            <span>{pickedBy} &middot; question {qNumber} of {total}</span>
           </div>
           <div className="clock" role="timer" aria-label={`${Math.ceil(timeLeft)} seconds left`}>
             <div className="n">{Math.ceil(timeLeft)}</div>
@@ -1288,6 +1287,10 @@ export function Room() {
   }
 
   // ---------------- phone (player) ----------------
+  // Ideas nobody has taken yet, so the table ends up with different topics.
+  const taken = new Set([...allTopics, ...interests].map(topicKey));
+  const freeIdeas = ideas.filter((idea) => !taken.has(topicKey(idea)));
+  const shownIdeas = freeIdeas.slice(0, IDEAS_SHOWN);
   const myAnswer = answers[playerId];
   const answering = room.state === "playing" && !!question;
   return (
@@ -1336,7 +1339,7 @@ export function Room() {
               <header className="space-y-2">
                 <h2 className="heavy text-3xl leading-none">What are you into?</h2>
                 <p className="text-sm font-bold text-gray-600">
-                  Pick a topic for your quiz. Go specific: &quot;The Office&quot; beats &quot;TV&quot;.
+                  The more oddly specific, the funnier. &quot;Frozen pizza&quot; beats &quot;Food&quot;.
                 </p>
               </header>
               {interests.map((interest, index) => (
@@ -1349,7 +1352,7 @@ export function Room() {
                       id={`interest-${index}`}
                       value={interest}
                       disabled={interestPending}
-                      placeholder={index === 0 ? "e.g., space, baking, or basketball" : "Another thing you love"}
+                      placeholder={index === 0 ? "e.g., birds of Arizona" : "Another thing you love"}
                       className="field"
                       onChange={(event) => {
                         setInterestError("");
@@ -1388,8 +1391,8 @@ export function Room() {
                   Add another interest
                 </button>
               )}
-              <div className="flex flex-wrap gap-2" aria-label="Topic suggestions">
-                {TOPICS.slice(0, 6).map((topic, i) => (
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Topic suggestions">
+                {shownIdeas.map((topic, i) => (
                   <button
                     key={topic}
                     type="button"
@@ -1411,6 +1414,14 @@ export function Room() {
                     {topic}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  disabled={interestPending}
+                  className="quiet-action"
+                  onClick={() => setIdeas([...freeIdeas.slice(IDEAS_SHOWN), ...shownIdeas])}
+                >
+                  More ideas
+                </button>
               </div>
               <button disabled={interestPending} className="gold-action w-full">
                 {interestPending ? "Saving…" : "Ready"}
@@ -1476,7 +1487,7 @@ export function Room() {
                 Q{qNumber}
                 <small> / {total}</small>
               </span>
-              <span className="pick">{owner ? `${owner.name}'s pick` : topicLabel}</span>
+              <span className="pick">{pickedBy}</span>
               <span className="heavy time" role="timer">
                 {Math.ceil(timeLeft)}
               </span>

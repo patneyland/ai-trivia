@@ -118,7 +118,7 @@ async function run() {
     // --- Upcoming questions stay on the server ---
     assert.equal(phones[0].room.questions.length, 5);
     assert.equal(phones[0].room.questions[0].text, "Question 1");
-    assert.equal(phones[0].room.questions[1].text, "");
+    assert.equal(phones[0].room.questions[1].text, undefined, "upcoming questions stay secret");
 
     // --- Wrong phone clocks and made-up times change nothing ---
     await sleep(250);

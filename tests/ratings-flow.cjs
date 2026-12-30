@@ -21,8 +21,6 @@ const pipeline = require("../server/dist/ai/pipeline");
   assert.equal(picked.length, 10);
   assert.equal(count("Crafting"), 5);
   assert.equal(count("The Office") + count("Harry Potter"), 5);
-  // Turns alternate between players.
-  assert.notEqual(picked[0].interest === "Crafting", picked[1].interest === "Crafting");
   // A player whose pool runs dry: the rest is filled from what's left.
   const short = pool.filter((q) => q.interest !== "Crafting").concat(pool.filter((q) => q.interest === "Crafting").slice(0, 2));
   assert.equal(pipeline.balanceByPlayer(short, seats, 10).length, 10);

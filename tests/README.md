@@ -43,6 +43,14 @@ missed updates, dead connections, a second tab, wrong phone clocks and a player 
 drops for good. It checks that every phone ends up on the right question, that answers
 are timed by the server, that updates stay small, and that the connection log has no names.
 
+## Big-game test
+
+`tests/big-game.cjs` makes 50-question games with a stand-in for the AI that cuts replies
+off at the real token limit, fails some calls and rejects some questions. It also checks
+that a topic several players share gets one player's share of the questions, and that a
+12-player update stays under 8000 bytes. `SPEED=0.1 node tests/big-game.cjs` prints how
+long each game takes, at a tenth of the real time.
+
 ## Limits test
 
 `tests/limits-flow.cjs` sets `HOST_PIN`, `MAX_QUESTIONS`, `MAX_GAMES_PER_HOUR` and `MAX_ACTIVE_GENERATIONS` to small values and checks: the PIN prompt config, missing/wrong/right PIN, the question cap, one generation at a time, the hourly cap, the lockout after five wrong PINs, and that players join without a PIN.
