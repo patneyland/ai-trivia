@@ -69,7 +69,8 @@ function audio(): AudioContext | null {
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
-  const ac = new Ctor();
+  // "balanced" keeps a little more sound in hand than the default, for slow TVs.
+  const ac = new Ctor({ latencyHint: "balanced" });
   ctx = ac;
   wire(ac);
   ac.onstatechange = notify;
@@ -144,7 +145,7 @@ function note(
   dur: number,
   { type = "triangle" as Wave, vol = 0.6, slideTo = 0 } = {},
 ) {
-  const ac = ctx!;
+  const ac = bus.context;
   const osc = ac.createOscillator();
   const gain = ac.createGain();
   osc.type = type;
@@ -159,8 +160,7 @@ function note(
 }
 
 let noiseBuffer: AudioBuffer | null = null;
-function noiseSrc() {
-  const ac = ctx!;
+function noiseSrc(ac: BaseAudioContext) {
   if (!noiseBuffer || noiseBuffer.sampleRate !== ac.sampleRate) {
     noiseBuffer = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     const data = noiseBuffer.getChannelData(0);
@@ -178,8 +178,8 @@ function noise(
   dur: number,
   { vol = 0.4, from = 800, to = 4000, q = 1, type = "bandpass" as BiquadFilterType } = {},
 ) {
-  const ac = ctx!;
-  const src = noiseSrc();
+  const ac = bus.context;
+  const src = noiseSrc(ac);
   const filter = ac.createBiquadFilter();
   filter.type = type;
   filter.Q.value = q;
@@ -272,7 +272,8 @@ export function play(name: Sfx) {
 }
 
 // ---------------------------------------------------------------- music
-// A small step sequencer: 16 steps a bar, 4-bar chord loop, scheduled ahead of time.
+// Each song is a 4-bar loop of 16 steps a bar. It is rendered to a recording once, and the
+// browser's audio thread loops that, so a page too busy to run code can't make it skip.
 
 type Song = {
   bpm: number;
@@ -348,10 +349,7 @@ const LOADING: Song = {
 
 const SONGS: Record<Exclude<Track, null>, Song> = { lobby: LOBBY, loading: LOADING, game: GAME };
 
-let current: Track = null;
-let step = 0;
-let nextTime = 0;
-let timer: number | undefined;
+const STEPS = 64;
 
 function scheduleStep(song: Song, s: number, t: number, bus: AudioNode) {
   const bar = Math.floor(s / 16) % 4;
@@ -360,7 +358,7 @@ function scheduleStep(song: Song, s: number, t: number, bus: AudioNode) {
   if (song.bassSteps.includes(inBar)) note(bus, song.bass[bar], t, sixteenth * 1.8, { type: "triangle", vol: 0.55 });
   if (song.stabSteps.includes(inBar))
     song.chords[bar].forEach((f) => note(bus, f, t, sixteenth * 1.5, { type: "square", vol: 0.07 }));
-  const m = song.melody[s % 64];
+  const m = song.melody[s % STEPS];
   if (m) note(bus, m, t, sixteenth * 1.9, { type: "triangle", vol: 0.22 });
   if (inBar % 2 === 0) noise(bus, t, 0.04, { from: 8000, to: 9000, vol: song.drums ? 0.12 : 0.06, type: "highpass" });
   if (song.drums) {
@@ -369,18 +367,25 @@ function scheduleStep(song: Song, s: number, t: number, bus: AudioNode) {
   }
 }
 
-function pump() {
-  const ac = ctx as AudioContext | null;
-  if (!ac || !musicBus || !current) return;
-  const song = SONGS[current];
-  const sixteenth = 60 / song.bpm / 4;
-  if (nextTime < ac.currentTime) nextTime = ac.currentTime + 0.05;
-  while (nextTime < ac.currentTime + 0.25) {
-    scheduleStep(song, step, nextTime, musicBus);
-    step = (step + 1) % 64;
-    nextTime += sixteenth;
+const loopSeconds = (song: Song) => (STEPS * 60) / song.bpm / 4;
+
+const recordings = new Map<Song, Promise<AudioBuffer>>();
+
+/** The song played twice: looping the second time through keeps notes that ring past the end. */
+function record(song: Song, sampleRate: number): Promise<AudioBuffer> {
+  let recording = recordings.get(song);
+  if (!recording) {
+    const seconds = loopSeconds(song);
+    const off = new OfflineAudioContext(1, Math.ceil(sampleRate * seconds * 2), sampleRate);
+    for (let s = 0; s < STEPS * 2; s += 1) scheduleStep(song, s, (s * seconds) / STEPS, off.destination);
+    recording = off.startRendering();
+    recordings.set(song, recording);
   }
+  return recording;
 }
+
+let current: Track = null;
+let playing: { source: AudioBufferSourceNode; level: GainNode } | null = null;
 
 /**
  * Switch the looping background track; null stops it. Safe to call repeatedly.
@@ -390,24 +395,37 @@ function pump() {
 export function setTrack(track: Track, delay = 0) {
   if (track === current) return;
   current = track;
-  step = 0;
-  nextTime = 0;
-  if (timer !== undefined) window.clearInterval(timer);
-  timer = undefined;
-  const ac = ctx as AudioContext | null;
-  if (ac && musicBus && delay > 0 && ac.state === "running") {
-    // Silence notes the old track already scheduled, then bring the level back for the new one.
-    const now = ac.currentTime;
-    const level = muted || !musicOn ? 0 : 0.55;
-    musicBus.gain.cancelScheduledValues(now);
-    musicBus.gain.setValueAtTime(musicBus.gain.value, now);
-    musicBus.gain.linearRampToValueAtTime(0, now + 0.06);
-    musicBus.gain.setValueAtTime(level, now + Math.max(0.3, delay - 0.05));
-    nextTime = now + delay;
+  const ac = track || playing ? audio() : null;
+  if (!ac || !musicBus) return;
+  const startAt = ac.currentTime + delay;
+  if (playing) {
+    // A quick fade, so cutting a note off doesn't click.
+    playing.level.gain.setTargetAtTime(0, ac.currentTime, 0.02);
+    playing.source.stop(ac.currentTime + 0.15);
+    playing = null;
   }
-  if (!track) return;
-  pump();
-  timer = window.setInterval(pump, 50);
+  if (track) void startLoop(ac, musicBus, track, startAt);
+}
+
+async function startLoop(ac: AudioContext, bus: AudioNode, track: Exclude<Track, null>, startAt: number) {
+  try {
+    const song = SONGS[track];
+    const buffer = await record(song, ac.sampleRate);
+    if (current !== track || playing) return; // changed while recording
+    const source = ac.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.loopStart = loopSeconds(song);
+    source.loopEnd = loopSeconds(song) * 2;
+    const level = ac.createGain();
+    source.connect(level).connect(bus);
+    source.start(Math.max(startAt, ac.currentTime));
+    playing = { source, level };
+    // Have the other songs ready before they are needed.
+    for (const next of Object.values(SONGS)) await record(next, ac.sampleRate);
+  } catch (error) {
+    console.warn("No music:", error); // decoration: the game goes on without it
+  }
 }
 
 // ---------------------------------------------------------------- test hook
