@@ -918,7 +918,7 @@ export function Room() {
                 label="Questions"
                 value={room.questionCount}
                 min={5}
-                max={serverConfig?.maxQuestions ?? 50}
+                max={serverConfig?.maxQuestions ?? 30}
                 step={5}
                 onChange={(questionCount) =>
                   socket.emit("update_settings", { questionCount, timerSeconds: room.timerSeconds })

@@ -45,7 +45,7 @@ are timed by the server, that updates stay small, and that the connection log ha
 
 ## Big-game test
 
-`tests/big-game.cjs` makes 50-question games with a stand-in for the AI that cuts replies
+`tests/big-game.cjs` makes 30-question games (the limit), and 50 to be safe, with a stand-in for the AI that cuts replies
 off at the real token limit, fails some calls and rejects some questions. It also checks
 that a topic several players share gets one player's share of the questions, and that a
 12-player update stays under 8000 bytes. `SPEED=0.1 node tests/big-game.cjs` prints how

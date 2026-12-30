@@ -1,4 +1,4 @@
-// Run after npm run build. Fifty-question games with the model stubbed out: replies cut off
+// Run after npm run build. Thirty-question games (the limit) and fifty, to be safe, with the model stubbed out: replies cut off
 // at the real token limit, a failing call, dropped questions, and topics players share.
 const assert = require("node:assert/strict");
 const client = require("../server/dist/ai/client");
@@ -98,12 +98,14 @@ const named = (...topics) => topics.map((interests, i) => ({ name: `P${i}`, inte
 
 (async () => {
   const eight = named("Childbirth", "Tesla", "childbirth", ["Birds", "Space", "Soup"], "Chili's", "Disney", "Pickles", "Geese");
-  const [full, broken, alone, down] = [
+  const [limit, full, broken, alone, down] = [
+    await game(eight, 30),
     await game(eight, 50),
     await game(eight, 50, { fail: [2, 3, 6] }),
     await game(named("Shrek"), 50, { solo: true }),
     await game(eight, 50, { fail: Array.from({ length: 99 }, (_, i) => i + 1) }).catch((error) => error),
   ];
+  assert.equal(limit.questions.length, 30);
   assert.equal(full.questions.length, 50);
   const got = (topic) => full.questions.filter((q) => topicKey(q.interest) === topicKey(topic)).length;
   assert.ok(got("Childbirth") <= 8, `shared topic: ${got("Childbirth")}`);
@@ -124,10 +126,10 @@ const named = (...topics) => topics.map((interests, i) => ({ name: `P${i}`, inte
     answers: all({ choice: "o".repeat(40), timeMs: 12345 }), ratings: all("great"), sockets: {}, awayUntil: {}, blipUntil: {}, tokens: {},
   })).length;
   console.log = print;
-  if (SPEED) for (const [name, g] of Object.entries({ full, broken, alone })) print(name, `${g.seconds.toFixed(0)}s`, `$${g.costUsd.toFixed(2)}`, `${g.callCount} calls`);
+  if (SPEED) for (const [name, g] of Object.entries({ limit, full, broken, alone })) print(name, `${g.seconds.toFixed(0)}s`, `$${g.costUsd.toFixed(2)}`, `${g.callCount} calls`);
   print(`biggest update ${bytes} bytes`);
   assert.ok(bytes < 7800, `update too big: ${bytes}`);
-  print("PASS big games: 50 questions despite cut-off replies, failed calls and drops; shared topics capped; steady progress.");
+  print("PASS big games: 30 and 50 questions despite cut-off replies, failed calls and drops; shared topics capped; steady progress.");
 })().catch((error) => {
   console.log = print;
   print(error);

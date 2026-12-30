@@ -142,7 +142,7 @@ Variables:
 | `OPENROUTER_API_KEY` | yes | AI calls |
 | `DATABASE_URL` | yes on Vercel | Neon's **direct** address (no `-pooler`), `sslmode=require`. Unset: rooms stay in one process's memory. |
 | `HOST_PIN` | yes, on any public URL | Only people with the PIN can create a game. Players never need it. Five wrong tries locks that address out for 10 minutes. |
-| `MAX_QUESTIONS` | no (50) | Cap on questions per game, up to 50 |
+| `MAX_QUESTIONS` | no (30) | Cap on questions per game, 50 at most |
 | `MAX_GAMES_PER_HOUR` | no (20) | Cap on games started across the server per rolling hour |
 | `MAX_ACTIVE_GENERATIONS` | no (3) | Cap on games being generated at the same time |
 
@@ -181,4 +181,4 @@ Built by Patrick Neyland, [Neyland Solutions](https://neylandsolutions.com).
 - A failed call is retried once; up to two extra rounds then write what is still missing.
 - Topics that match apart from capitals, punctuation or plurals count as one (`topicKey`). A
   shared topic gets one player's share, and the rest goes to the other topics.
-- Estimated from game-night logs: 50 questions take about 45 seconds and cost about $0.72.
+- Estimated from game-night logs: 30 questions take about 30 seconds and cost about $0.45.

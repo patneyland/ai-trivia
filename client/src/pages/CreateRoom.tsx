@@ -23,7 +23,7 @@ export function CreateRoom() {
   const [error, setError] = useState("");
   const [config, setConfig] = useState<ServerConfig | null>(serverConfig);
   const [pin, setPin] = useState(getSavedHostPin);
-  const maxQuestions = config?.maxQuestions ?? 50;
+  const maxQuestions = config?.maxQuestions ?? 30;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const pinRef = useRef("");

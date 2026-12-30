@@ -11,7 +11,7 @@ function envInt(name: string, fallback: number): number {
 }
 
 /** Most questions one game may ask for. */
-export const MAX_QUESTIONS = envInt("MAX_QUESTIONS", 50);
+export const MAX_QUESTIONS = envInt("MAX_QUESTIONS", 30);
 /** Games (AI generations) allowed across the whole server per rolling hour. */
 export const MAX_GAMES_PER_HOUR = envInt("MAX_GAMES_PER_HOUR", 20);
 /** AI generations allowed to run at the same time. */
